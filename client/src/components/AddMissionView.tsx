@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import type { Mission } from '../types';
+import type { Mission, StaffMember } from '../types';
 import { getTodayDateString } from '../utils/thaiDate';
 import {
   MAX_ATTACHMENTS,
@@ -80,16 +80,7 @@ export const AddMissionView: React.FC<AddMissionViewProps> = ({
     { id: 7, name: 'สนามฝึกทางยุทธวิธี อย.' }
   ]);
 
-  const [personnel, setPersonnel] = useState<PresetItem[]>([
-    { id: 1, name: 'น.ต. สุรชัย ช่างสื่อสาร', role: 'หน.แผนกสื่อสาร' },
-    { id: 2, name: 'ร.อ. เกียรติศักดิ์ พลสื่อสาร', role: 'รอง หน.แผนก' },
-    { id: 3, name: 'ร.ท. วรพงษ์ นายทหารวิทยุ', role: 'นายทหารวิทยุ' },
-    { id: 4, name: 'พ.อ.อ. ธนกฤต ช่างสายสัญญาณ', role: 'ช่างสายสัญญาณ' },
-    { id: 5, name: 'จ.ส.อ. สมเกียรติ พลสื่อสาร', role: 'เจ้าหน้าที่สื่อสาร' },
-    { id: 6, name: 'จ.ส.อ. วินัย ช่างวิทยุ', role: 'ช่างซ่อมวิทยุ' },
-    { id: 7, name: 'ส.อ. อนุชา ช่างเทคนิค', role: 'ช่างเทคนิค' },
-    { id: 8, name: 'ส.ท. ปฏิบัติการ เวรวิทยุ', role: 'เวรวิทยุ' }
-  ]);
+  const [personnel, setPersonnel] = useState<PresetItem[]>([]);
 
   // Management drawer state
   const [managingType, setManagingType] = useState<'categories' | 'locations' | 'personnel' | null>(null);
@@ -102,7 +93,7 @@ export const AddMissionView: React.FC<AddMissionViewProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
-  // Fetch presets from server on mount
+  // Fetch presets and staff directory from server on mount
   useEffect(() => {
     fetch('/api/presets')
       .then((res) => res.json())
@@ -117,9 +108,22 @@ export const AddMissionView: React.FC<AddMissionViewProps> = ({
           if (data.data.locations?.length) {
             setLocations(data.data.locations);
           }
-          if (data.data.personnel?.length) {
-            setPersonnel(data.data.personnel);
-          }
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/staff')
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && Array.isArray(data.data)) {
+          const staffList: StaffMember[] = data.data;
+          setPersonnel(
+            staffList.map((s) => ({
+              id: s.id,
+              name: s.full_name,
+              role: s.position || s.nickname || ''
+            }))
+          );
         }
       })
       .catch(() => {});
@@ -558,20 +562,14 @@ export const AddMissionView: React.FC<AddMissionViewProps> = ({
 
           {/* Row 6: ผู้รับผิดชอบ (ดรอบดาวน์ ไม่เกินกรอบ div อยู่ในกรอบ 100% พร้อมตัวเลือกพิมพ์เอง) */}
           <div className="pt-2 border-t border-slate-200 w-full max-w-full">
-            <div className="flex items-center justify-between mb-1.5">
+            <div className="flex items-center justify-between mb-1.5 gap-2">
               <label className="text-sm font-bold text-slate-800 flex items-center gap-1.5">
-                <Users className="w-4 h-4 text-blue-800" />
-                ผู้รับผิดชอบ (ดรอปดาวน์เลือก หรือพิมพ์ชื่อเอง):
+                <Users className="w-4 h-4 text-blue-800 shrink-0" />
+                <span>ผู้รับผิดชอบ (ดรอปดาวน์เลือก หรือพิมพ์ชื่อเอง):</span>
               </label>
-              <button
-                type="button"
-                onClick={() => setManagingType(managingType === 'personnel' ? null : 'personnel')}
-                className="text-xs text-blue-800 hover:text-blue-900 font-semibold flex items-center gap-1 hover:underline"
-                title="จัดการรายชื่อผู้รับผิดชอบ"
-              >
-                <Settings className="w-3.5 h-3.5" />
-                <span>จัดการรายชื่อ</span>
-              </button>
+              <span className="text-[11px] font-semibold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full shrink-0">
+                ข้าราชการแผนกสื่อสาร
+              </span>
             </div>
 
             {/* Single clean Full-width Dropdown strictly inside div */}

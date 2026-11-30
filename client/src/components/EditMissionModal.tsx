@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import type { Mission } from '../types';
+import type { Mission, StaffMember } from '../types';
 import { X, Save, FileText, Trash2, Upload } from 'lucide-react';
 import {
   MAX_ATTACHMENTS,
@@ -32,6 +32,8 @@ export const EditMissionModal: React.FC<EditMissionModalProps> = ({
   const [location, setLocation] = useState(mission.location);
   const [description, setDescription] = useState(mission.description || '');
   const [assignee, setAssignee] = useState(mission.assignee || '');
+  const [isCustomAssignee, setIsCustomAssignee] = useState(false);
+  const [staffList, setStaffList] = useState<StaffMember[]>([]);
   const [status, setStatus] = useState(mission.status);
   const [priority, setPriority] = useState(mission.priority);
   const [attachments, setAttachments] = useState<AttachmentItem[]>(() =>
@@ -41,6 +43,17 @@ export const EditMissionModal: React.FC<EditMissionModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/staff')
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && Array.isArray(data.data)) {
+          setStaffList(data.data);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (mission) {
@@ -58,6 +71,15 @@ export const EditMissionModal: React.FC<EditMissionModalProps> = ({
       setAttachments(parseAttachments(mission));
     }
   }, [mission]);
+
+  useEffect(() => {
+    if (assignee && staffList.length > 0) {
+      const existsInStaff = staffList.some((s) => s.full_name === assignee);
+      setIsCustomAssignee(!existsInStaff);
+    } else {
+      setIsCustomAssignee(false);
+    }
+  }, [mission?.id, staffList]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFiles = Array.from(e.target.files || []);
@@ -242,17 +264,44 @@ export const EditMissionModal: React.FC<EditMissionModalProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                ผู้รับผิดชอบ :
+                ผู้รับผิดชอบ (ข้าราชการแผนกสื่อสาร) :
               </label>
-              <input
-                type="text"
-                value={assignee}
-                onChange={(e) => setAssignee(e.target.value)}
-                className="w-full border border-slate-300 rounded-md px-2.5 py-1.5 text-xs text-slate-800"
-              />
+              <div className="space-y-1.5">
+                <select
+                  value={isCustomAssignee ? 'custom' : assignee}
+                  onChange={(e) => {
+                    if (e.target.value === 'custom') {
+                      setIsCustomAssignee(true);
+                      setAssignee('');
+                    } else {
+                      setIsCustomAssignee(false);
+                      setAssignee(e.target.value);
+                    }
+                  }}
+                  className="w-full border border-slate-300 rounded-md px-2.5 py-1.5 text-xs text-slate-800 bg-white truncate"
+                >
+                  <option value="">-- กรุณาเลือกผู้รับผิดชอบ --</option>
+                  {staffList.map((s) => (
+                    <option key={s.id} value={s.full_name}>
+                      {s.full_name} {s.position ? `(${s.position})` : ''}
+                    </option>
+                  ))}
+                  <option value="custom">✏️ พิมพ์ยศ-ชื่อผู้รับผิดชอบเอง...</option>
+                </select>
+                {isCustomAssignee && (
+                  <input
+                    type="text"
+                    value={assignee}
+                    onChange={(e) => setAssignee(e.target.value)}
+                    placeholder="พิมพ์ยศ-ชื่อ-สกุล..."
+                    className="w-full border border-slate-300 rounded-md px-2.5 py-1.5 text-xs text-slate-800"
+                    autoFocus
+                  />
+                )}
+              </div>
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
