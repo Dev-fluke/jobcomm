@@ -16,7 +16,9 @@ import {
   Users,
   Bot,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Database,
+  HardDrive
 } from 'lucide-react';
 
 
@@ -30,6 +32,28 @@ interface LineQuota {
   remainingDays: number | null;
   isExceeded: boolean;
   isNearLimit: boolean;
+}
+
+interface SupabaseUsage {
+  mode: 'supabase' | 'local';
+  storage: {
+    usedBytes: number;
+    usedMB: number;
+    limitMB: number;
+    remainingMB: number;
+    percentage: number;
+    fileCount: number;
+    isNearLimit: boolean;
+    isExceeded: boolean;
+  };
+  database: {
+    usedBytes: number;
+    usedMB: number;
+    limitMB: number;
+    percentage: number;
+    missionCount: number;
+    staffCount: number;
+  };
 }
 
 interface LineSettingsViewProps {
@@ -57,6 +81,8 @@ export const LineSettingsView: React.FC<LineSettingsViewProps> = ({ onToast, onB
   const [quota, setQuota] = useState<LineQuota | null>(null);
 
   const [visitCount, setVisitCount] = useState<number | null>(null);
+  const [supabaseUsage, setSupabaseUsage] = useState<SupabaseUsage | null>(null);
+  const [isLoadingUsage, setIsLoadingUsage] = useState<boolean>(false);
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -84,10 +110,29 @@ export const LineSettingsView: React.FC<LineSettingsViewProps> = ({ onToast, onB
         const visitData = await visitRes.json();
         setVisitCount(visitData.count);
       }
+
+      fetchSupabaseUsage();
     } catch (err) {
       console.error('Error fetching status:', err);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const fetchSupabaseUsage = async () => {
+    try {
+      setIsLoadingUsage(true);
+      const res = await fetch(`${API_BASE}/supabase/usage`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success) {
+          setSupabaseUsage(data);
+        }
+      }
+    } catch (err) {
+      console.error('Error fetching Supabase usage:', err);
+    } finally {
+      setIsLoadingUsage(false);
     }
   };
 
@@ -545,6 +590,119 @@ export const LineSettingsView: React.FC<LineSettingsViewProps> = ({ onToast, onB
             <span>ทดลองส่งข้อความเดี๋ยวนี้</span>
           </button>
         </div>
+      </div>
+
+      {/* Supabase Storage & Database Usage Card */}
+      <div className="bg-white rounded-xl border border-slate-300 shadow-xs p-5 space-y-4">
+        <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+          <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+            <Database className="w-4 h-4 text-emerald-600" />
+            <span>ตรวจสอบพื้นที่จัดเก็บข้อมูล (Supabase)</span>
+          </h2>
+          <button
+            type="button"
+            onClick={fetchSupabaseUsage}
+            disabled={isLoadingUsage}
+            className="text-xs text-slate-500 hover:text-slate-800 flex items-center gap-1 transition-colors cursor-pointer"
+            title="รีเฟรชข้อมูลพื้นที่ Supabase"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoadingUsage ? 'animate-spin' : ''}`} />
+            <span>ตรวจสอบล่าสุด</span>
+          </button>
+        </div>
+
+        {supabaseUsage ? (
+          <div className="space-y-3 text-xs">
+            {/* Storage Bar */}
+            <div
+              className={`p-4 rounded-xl border space-y-3 transition-all ${
+                supabaseUsage.storage.isExceeded
+                  ? 'bg-red-50/60 border-red-200'
+                  : supabaseUsage.storage.isNearLimit
+                  ? 'bg-amber-50/60 border-amber-200'
+                  : 'bg-slate-50 border-slate-200'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 font-bold text-slate-800">
+                  <HardDrive className="w-4 h-4 text-blue-700" />
+                  <span>
+                    พื้นที่เก็บไฟล์แนบ (Storage — {supabaseUsage.mode === 'supabase' ? 'Supabase Cloud' : 'Local'})
+                  </span>
+                </div>
+                {supabaseUsage.storage.isExceeded ? (
+                  <span className="text-[11px] font-bold bg-red-100 text-red-700 border border-red-200 px-2.5 py-0.5 rounded-full flex items-center gap-1">
+                    <AlertCircle className="w-3 h-3" /> พื้นที่ใกล้เต็ม ({supabaseUsage.storage.percentage}%)
+                  </span>
+                ) : supabaseUsage.storage.isNearLimit ? (
+                  <span className="text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300 px-2.5 py-0.5 rounded-full flex items-center gap-1">
+                    <AlertCircle className="w-3 h-3" /> ใช้งานสูง ({supabaseUsage.storage.percentage}%)
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-full flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3" /> ปกติ ({supabaseUsage.storage.percentage}%)
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <div className="w-full bg-slate-200/80 h-2.5 rounded-full overflow-hidden">
+                  <div
+                    style={{ width: `${Math.max(supabaseUsage.storage.usedBytes > 0 ? 1 : 0, supabaseUsage.storage.percentage)}%` }}
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      supabaseUsage.storage.isExceeded
+                        ? 'bg-red-600'
+                        : supabaseUsage.storage.isNearLimit
+                        ? 'bg-amber-500'
+                        : 'bg-emerald-600'
+                    }`}
+                  />
+                </div>
+                <div className="flex justify-between items-center text-[11px] text-slate-500">
+                  <span>ใช้ไปแล้ว {supabaseUsage.storage.usedMB.toLocaleString()} MB</span>
+                  <span>ขีดจำกัดฟรี {supabaseUsage.storage.limitMB.toLocaleString()} MB (1 GB)</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 text-center">
+                <div className="p-2 bg-white rounded-lg border border-slate-200">
+                  <div className="text-[10px] text-slate-500">พื้นที่คงเหลือ</div>
+                  <div className={`text-sm font-bold ${supabaseUsage.storage.isExceeded ? 'text-red-600' : 'text-emerald-700'}`}>
+                    {supabaseUsage.storage.remainingMB.toLocaleString()} MB
+                  </div>
+                </div>
+                <div className="p-2 bg-white rounded-lg border border-slate-200">
+                  <div className="text-[10px] text-slate-500">จำนวนไฟล์แนบทั้งหมด</div>
+                  <div className="text-sm font-bold text-slate-800">
+                    {supabaseUsage.storage.fileCount.toLocaleString()} ไฟล์
+                  </div>
+                </div>
+                <div className="p-2 bg-white rounded-lg border border-slate-200 col-span-2 sm:col-span-1">
+                  <div className="text-[10px] text-slate-500">ข้อมูลในฐานข้อมูล</div>
+                  <div className="text-sm font-bold text-slate-800">
+                    {supabaseUsage.database.missionCount.toLocaleString()} ภารกิจ
+                  </div>
+                  <div className="text-[9px] text-slate-400 mt-0.5">
+                    ข้าราชการ {supabaseUsage.database.staffCount} คน (~{supabaseUsage.database.usedMB} MB / 500 MB)
+                  </div>
+                </div>
+              </div>
+
+              {supabaseUsage.storage.isNearLimit && (
+                <div className="p-2.5 bg-amber-100/70 border border-amber-300 rounded-lg text-amber-950 text-xs flex items-start gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+                  <p className="text-[11px] leading-relaxed">
+                    <strong>คำแนะนำ:</strong> พื้นที่เก็บไฟล์แนบใกล้เต็มแล้ว สามารถไปที่หน้า <strong>"ตารางข้อมูล"</strong> เพื่อลบภารกิจของเดือนเก่าๆ ออก ระบบจะลบไฟล์แนบใน Supabase คืนพื้นที่ให้โดยอัตโนมัติครับ
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-center text-xs text-slate-500">
+            {isLoadingUsage ? 'กำลังตรวจสอบพื้นที่ใน Supabase...' : 'ไม่สามารถโหลดข้อมูลพื้นที่ได้ กดปุ่ม "ตรวจสอบล่าสุด" เพื่อลองใหม่'}
+          </div>
+        )}
       </div>
 
       {/* Guide Card */}

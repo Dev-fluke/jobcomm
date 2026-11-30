@@ -1181,6 +1181,107 @@ app.post('/api/line/test-send', async (req, res) => {
   }
 });
 
+// GET Supabase Storage & Database usage
+app.get('/api/supabase/usage', async (req, res) => {
+  try {
+    const STORAGE_LIMIT_BYTES = 1024 * 1024 * 1024; // 1 GB Free Tier
+    const DB_LIMIT_BYTES = 500 * 1024 * 1024; // 500 MB Free Tier
+
+    let storageUsedBytes = 0;
+    let fileCount = 0;
+    let missionCount = 0;
+    let staffCount = 0;
+    let dbUsedBytes = 0;
+    const mode = isSupabase && supabase ? 'supabase' : 'local';
+
+    if (isSupabase && supabase) {
+      const listFolder = async (folderPath = '') => {
+        let offset = 0;
+        const limit = 1000;
+        while (true) {
+          const { data: items, error } = await supabase.storage
+            .from('attachments')
+            .list(folderPath, { limit, offset });
+          if (error || !items || items.length === 0) break;
+          for (const item of items) {
+            if (item.id === null && !item.metadata) {
+              const subPath = folderPath ? `${folderPath}/${item.name}` : item.name;
+              await listFolder(subPath);
+            } else if (item.name && item.name !== '.emptyFolderPlaceholder') {
+              fileCount += 1;
+              const size = Number(item.metadata?.size || 0);
+              if (!isNaN(size)) storageUsedBytes += size;
+            }
+          }
+          if (items.length < limit) break;
+          offset += limit;
+        }
+      };
+
+      await listFolder('');
+
+      const { count: mCount } = await supabase
+        .from('missions')
+        .select('*', { count: 'exact', head: true });
+      missionCount = mCount || 0;
+
+      const staffList = await getStaffMembers();
+      staffCount = Array.isArray(staffList) ? staffList.length : 0;
+
+      // Approximate DB size (base overhead + row estimates)
+      dbUsedBytes = 2 * 1024 * 1024 + missionCount * 2048 + staffCount * 1024;
+    } else {
+      if (fs.existsSync(uploadsDir)) {
+        const files = fs.readdirSync(uploadsDir);
+        for (const f of files) {
+          const stat = fs.statSync(path.join(uploadsDir, f));
+          if (stat.isFile()) {
+            fileCount += 1;
+            storageUsedBytes += stat.size;
+          }
+        }
+      }
+      const allMissions = await getAllMissions();
+      missionCount = allMissions.length;
+      const staffList = await getStaffMembers();
+      staffCount = Array.isArray(staffList) ? staffList.length : 0;
+      const dbPath = path.join(__dirname, 'database.sqlite');
+      if (fs.existsSync(dbPath)) {
+        dbUsedBytes = fs.statSync(dbPath).size;
+      }
+    }
+
+    const storagePercentage = Math.min(100, Number(((storageUsedBytes / STORAGE_LIMIT_BYTES) * 100).toFixed(2)));
+    const dbPercentage = Math.min(100, Number(((dbUsedBytes / DB_LIMIT_BYTES) * 100).toFixed(2)));
+
+    res.json({
+      success: true,
+      mode,
+      storage: {
+        usedBytes: storageUsedBytes,
+        usedMB: Number((storageUsedBytes / (1024 * 1024)).toFixed(2)),
+        limitMB: 1024,
+        remainingMB: Number(Math.max(0, (STORAGE_LIMIT_BYTES - storageUsedBytes) / (1024 * 1024)).toFixed(2)),
+        percentage: storagePercentage,
+        fileCount,
+        isNearLimit: storagePercentage >= 75,
+        isExceeded: storagePercentage >= 95
+      },
+      database: {
+        usedBytes: dbUsedBytes,
+        usedMB: Number((dbUsedBytes / (1024 * 1024)).toFixed(2)),
+        limitMB: 500,
+        percentage: dbPercentage,
+        missionCount,
+        staffCount
+      }
+    });
+  } catch (error) {
+    console.error('Error checking Supabase usage:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 // GET current line config & status
 app.get('/api/line/status', async (req, res) => {
   try {
