@@ -2,6 +2,11 @@ import React, { useState, useEffect, useRef } from 'react';
 import type { Mission } from '../types';
 import { getTodayDateString } from '../utils/thaiDate';
 import {
+  MAX_ATTACHMENTS,
+  serializeAttachments,
+  type AttachmentItem
+} from '../utils/attachments';
+import {
   Save,
   Plus,
   Trash2,
@@ -50,13 +55,8 @@ export const AddMissionView: React.FC<AddMissionViewProps> = ({
   const [isCustomAssignee, setIsCustomAssignee] = useState(false);
   const [priority, setPriority] = useState<'low' | 'normal' | 'high' | 'urgent'>('normal');
 
-  // Attachment (PDF or Image)
-  const [attachment, setAttachment] = useState<{
-    url: string;
-    name: string;
-    type: string;
-    size?: number;
-  } | null>(null);
+  // Attachments (PDF or Image, max 3 files)
+  const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -125,39 +125,58 @@ export const AddMissionView: React.FC<AddMissionViewProps> = ({
       .catch(() => {});
   }, []);
 
-  // Handle file selection (PDF or Image)
+  // Handle file selection (PDF or Image, up to 3 files)
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const selectedFiles = Array.from(e.target.files || []);
+    if (selectedFiles.length === 0) return;
 
-    if (file.size > 25 * 1024 * 1024) {
-      alert('ขนาดไฟล์ต้องไม่เกิน 25MB');
+    const remainingSlots = MAX_ATTACHMENTS - attachments.length;
+    if (remainingSlots <= 0) {
+      alert(`แนบไฟล์ได้สูงสุด ${MAX_ATTACHMENTS} ไฟล์ครับ`);
+      if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
 
-    const formData = new FormData();
-    formData.append('file', file);
+    const filesToUpload = selectedFiles.slice(0, remainingSlots);
+    if (selectedFiles.length > remainingSlots) {
+      alert(`แนบไฟล์ได้สูงสุด ${MAX_ATTACHMENTS} ไฟล์ ระบบจะอัปโหลดเฉพาะ ${remainingSlots} ไฟล์แรกที่เลือก`);
+    }
 
     setIsUploading(true);
     setErrorMessage('');
 
     try {
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData
-      });
+      const uploaded: AttachmentItem[] = [];
+      for (const file of filesToUpload) {
+        if (file.size > 25 * 1024 * 1024) {
+          alert(`ไฟล์ "${file.name}" มีขนาดเกิน 25MB`);
+          continue;
+        }
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'อัปโหลดไฟล์ไม่สำเร็จ');
+        const formData = new FormData();
+        formData.append('file', file);
+
+        const res = await fetch('/api/upload', {
+          method: 'POST',
+          body: formData
+        });
+
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || `อัปโหลดไฟล์ "${file.name}" ไม่สำเร็จ`);
+        }
+
+        uploaded.push({
+          url: data.url,
+          name: data.name || file.name,
+          type: data.type || file.type,
+          size: data.size || file.size
+        });
       }
 
-      setAttachment({
-        url: data.url,
-        name: data.name,
-        type: data.type,
-        size: data.size
-      });
+      if (uploaded.length > 0) {
+        setAttachments((prev) => [...prev, ...uploaded].slice(0, MAX_ATTACHMENTS));
+      }
     } catch (err: any) {
       setErrorMessage(err.message || 'เกิดข้อผิดพลาดในการอัปโหลดไฟล์');
     } finally {
@@ -263,6 +282,7 @@ export const AddMissionView: React.FC<AddMissionViewProps> = ({
     setIsSubmitting(true);
 
     try {
+      const serializedAtt = serializeAttachments(attachments);
       const success = await onAddMission({
         title: title.trim(),
         category,
@@ -275,9 +295,7 @@ export const AddMissionView: React.FC<AddMissionViewProps> = ({
         assignee: assignee.trim(),
         priority,
         status: 'pending',
-        attachment_url: attachment?.url,
-        attachment_name: attachment?.name,
-        attachment_type: attachment?.type
+        ...serializedAtt
       });
 
       if (!success) {
@@ -699,66 +717,81 @@ export const AddMissionView: React.FC<AddMissionViewProps> = ({
             )}
           </div>
 
-          {/* Row 7: แนบไฟล์ PDF หรือ รูปภาพ */}
-          <div className="pt-2 border-t border-slate-200 w-full max-w-full">
-            <label className="block text-sm font-bold text-slate-800 mb-1.5 flex items-center gap-1.5">
-              <Paperclip className="w-4 h-4 text-blue-800" />
-              แนบไฟล์เอกสาร PDF หรือรูปภาพ (ไม่เกิน 25MB):
-            </label>
+          {/* Row 7: แนบไฟล์ PDF หรือ รูปภาพ (สูงสุด 3 ไฟล์) */}
+          <div className="pt-2 border-t border-slate-200 w-full max-w-full space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+                <Paperclip className="w-4 h-4 text-blue-800 shrink-0" />
+                <span>แนบไฟล์เอกสาร PDF หรือรูปภาพ (ไม่เกิน 25MB):</span>
+              </label>
+              <span className="text-xs font-bold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full shrink-0">
+                {attachments.length}/{MAX_ATTACHMENTS} ไฟล์
+              </span>
+            </div>
 
-            {attachment ? (
-              <div className="p-3 bg-slate-50 border-2 border-blue-200 rounded-lg flex items-center justify-between gap-3 w-full max-w-full">
-                <div className="flex items-center gap-3 min-w-0">
-                  {attachment.type.includes('image') ? (
-                    <div className="w-12 h-12 rounded bg-slate-200 border overflow-hidden shrink-0 flex items-center justify-center">
-                      <img
-                        src={attachment.url}
-                        alt="Preview"
-                        className="w-full h-full object-cover"
-                      />
+            {attachments.length > 0 && (
+              <div className="space-y-2">
+                {attachments.map((att, idx) => (
+                  <div
+                    key={`${att.url}-${idx}`}
+                    className="p-2.5 bg-slate-50 border-2 border-blue-200 rounded-lg flex items-center justify-between gap-3 w-full max-w-full"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      {att.type?.includes('image') || /\.(jpg|jpeg|png|webp|gif)$/i.test(att.url) ? (
+                        <div className="w-11 h-11 rounded bg-slate-200 border overflow-hidden shrink-0 flex items-center justify-center">
+                          <img
+                            src={att.url}
+                            alt={`ไฟล์แนบ ${idx + 1}`}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                      ) : (
+                        <div className="w-11 h-11 rounded bg-red-100 border border-red-300 shrink-0 flex items-center justify-center text-red-700">
+                          <FileText className="w-5 h-5" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-900 truncate flex items-center gap-1.5">
+                          <FileText className="w-4 h-4 text-blue-700 shrink-0" />
+                          <span className="truncate">{att.name || `ไฟล์แนบ ${idx + 1}`}</span>
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          ไฟล์ที่ {idx + 1} • {att.type?.includes('pdf') || /\.pdf$/i.test(att.url) ? 'เอกสาร PDF' : 'ไฟล์รูปภาพ'}
+                          {att.size ? ` • ${(att.size / (1024 * 1024)).toFixed(2)} MB` : ''}
+                        </p>
+                        <a
+                          href={att.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-xs text-blue-700 hover:underline font-medium"
+                        >
+                          เปิดดูรายละเอียด ↗
+                        </a>
+                      </div>
                     </div>
-                  ) : (
-                    <div className="w-12 h-12 rounded bg-red-100 border border-red-300 shrink-0 flex items-center justify-center text-red-700">
-                      <FileText className="w-6 h-6" />
-                    </div>
-                  )}
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-slate-900 truncate flex items-center gap-1.5">
-                      <FileText className="w-4 h-4 text-blue-700 shrink-0" />
-                      <span>รายละเอียด</span>
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      {attachment.type.includes('pdf') ? 'เอกสาร PDF' : 'ไฟล์รูปภาพ'}
-                      {attachment.size ? ` • ${(attachment.size / (1024 * 1024)).toFixed(2)} MB` : ''}
-                    </p>
-                    <a
-                      href={attachment.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-xs text-blue-700 hover:underline font-medium"
+
+                    <button
+                      type="button"
+                      onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                      className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors shrink-0"
+                      title="ลบไฟล์แนบนี้"
                     >
-                      เปิดดูรายละเอียด ↗
-                    </a>
+                      <Trash2 className="w-5 h-5" />
+                    </button>
                   </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setAttachment(null)}
-                  className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors shrink-0"
-                  title="ลบไฟล์แนบ"
-                >
-                  <Trash2 className="w-5 h-5" />
-                </button>
+                ))}
               </div>
-            ) : (
+            )}
+
+            {attachments.length < MAX_ATTACHMENTS && (
               <div
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => !isUploading && fileInputRef.current?.click()}
                 className="border-2 border-dashed border-slate-400 hover:border-blue-700 rounded-lg p-4 text-center cursor-pointer transition-colors bg-slate-50/50 hover:bg-blue-50/30 w-full max-w-full"
               >
                 <input
                   ref={fileInputRef}
                   type="file"
+                  multiple
                   accept="application/pdf,image/*"
                   onChange={handleFileChange}
                   className="hidden"
@@ -772,10 +805,14 @@ export const AddMissionView: React.FC<AddMissionViewProps> = ({
                     )}
                   </div>
                   <p className="text-xs sm:text-sm font-semibold text-slate-800">
-                    {isUploading ? 'กำลังอัปโหลดไฟล์...' : 'คลิกเพื่อเลือกไฟล์ PDF หรือ รูปภาพ'}
+                    {isUploading
+                      ? 'กำลังอัปโหลดไฟล์...'
+                      : attachments.length === 0
+                      ? 'คลิกเพื่อเลือกไฟล์ PDF หรือ รูปภาพ (สูงสุด 3 ไฟล์)'
+                      : `คลิกเพื่อเพิ่มไฟล์อีก (เพิ่มได้อีก ${MAX_ATTACHMENTS - attachments.length} ไฟล์)`}
                   </p>
                   <p className="text-[11px] text-slate-500">
-                    รองรับเอกสาร (.pdf) และรูปภาพ (.jpg, .png, .webp) ขนาดไม่เกิน 25MB
+                    รองรับเอกสาร (.pdf) และรูปภาพ (.jpg, .png, .webp) ขนาดไม่เกิน 25MB ต่อไฟล์
                   </p>
                 </div>
               </div>

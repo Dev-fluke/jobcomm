@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { Mission } from '../types';
+import { parseAttachments } from '../utils/attachments';
 import {
   formatThaiDateMedium,
   formatThaiDateShort,
@@ -402,21 +403,30 @@ export const DesktopTableView: React.FC<DesktopTableViewProps> = ({
                       </td>
                       <td className="px-3 py-3 text-slate-700">{m.assignee || '-'}</td>
                       <td className="px-3 py-3 text-center">
-                        {m.attachment_url ? (
-                          <a
-                            href={m.attachment_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded text-xs font-semibold hover:underline"
-                            title="คลิกเพื่อเปิดดูรายละเอียดไฟล์แนบ"
-                          >
-                            <FileText className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-                            <span>รายละเอียด</span>
-                            <span className="text-blue-500 text-2xs">↗</span>
-                          </a>
-                        ) : (
-                          <span className="text-slate-400 text-xs">-</span>
-                        )}
+                        {(() => {
+                          const attachments = parseAttachments(m);
+                          if (attachments.length === 0) {
+                            return <span className="text-slate-400 text-xs">-</span>;
+                          }
+                          return (
+                            <div className="flex flex-wrap items-center justify-center gap-1">
+                              {attachments.map((att, idx) => (
+                                <a
+                                  key={`${att.url}-${idx}`}
+                                  href={att.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded text-xs font-semibold hover:underline"
+                                  title={att.name || `คลิกเพื่อเปิดดูไฟล์แนบ ${idx + 1}`}
+                                >
+                                  <FileText className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                                  <span>{attachments.length === 1 ? 'รายละเอียด' : `ไฟล์ ${idx + 1}`}</span>
+                                  <span className="text-blue-500 text-2xs">↗</span>
+                                </a>
+                              ))}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="px-3 py-3 text-center">
                         <span

@@ -1,5 +1,6 @@
 import React, { useState, useRef } from 'react';
 import type { Mission } from '../types';
+import { parseAttachments } from '../utils/attachments';
 import {
   getMissionCountdown,
   formatThaiDateShort,
@@ -379,22 +380,29 @@ export const MissionCard: React.FC<MissionCardProps> = ({
           </div>
         )}
 
-        {/* Attachment (PDF or Image) */}
-        {mission.attachment_url && (
-          <div className="pt-2 border-t border-slate-100 flex items-center gap-2 mt-auto pr-14">
-            <a
-              href={mission.attachment_url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 border border-blue-300 text-blue-900 rounded-lg text-xs sm:text-sm font-semibold transition-all shadow-2xs hover:shadow-xs group"
-              title="คลิกเพื่อเปิดดูรายละเอียดไฟล์แนบ"
-            >
-              <FileText className="w-4 h-4 text-blue-700 shrink-0 group-hover:scale-110 transition-transform" />
-              <span>รายละเอียด</span>
-              <span className="text-blue-500 text-xs">↗</span>
-            </a>
-          </div>
-        )}
+        {/* Attachments (PDF or Image, up to 3 files) */}
+        {(() => {
+          const attachments = parseAttachments(mission);
+          if (attachments.length === 0) return null;
+          return (
+            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2 mt-auto pr-14">
+              {attachments.map((att, idx) => (
+                <a
+                  key={`${att.url}-${idx}`}
+                  href={att.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 border border-blue-300 text-blue-900 rounded-lg text-xs sm:text-sm font-semibold transition-all shadow-2xs hover:shadow-xs group"
+                  title={att.name || `คลิกเพื่อเปิดดูไฟล์แนบ ${idx + 1}`}
+                >
+                  <FileText className="w-4 h-4 text-blue-700 shrink-0 group-hover:scale-110 transition-transform" />
+                  <span>{attachments.length === 1 ? 'รายละเอียด' : `ไฟล์แนบ ${idx + 1}`}</span>
+                  <span className="text-blue-500 text-xs">↗</span>
+                </a>
+              ))}
+            </div>
+          );
+        })()}
       </div>
 
       {/* สัญลักษณ์ "<<<" ที่มุมขวาล่างของ card สำหรับสไลด์ปิดงาน */}

@@ -23,32 +23,54 @@ export function extractStoragePath(url) {
   return null;
 }
 
-// Helper function to remove attachment file from Supabase Storage or local disk
-export async function removeAttachment(url) {
-  if (!url) return;
-  try {
-    if (isSupabase && supabase) {
-      const storagePath = extractStoragePath(url);
-      if (storagePath) {
-        const { error } = await supabase.storage.from('attachments').remove([storagePath]);
-        if (error) {
-          console.error(`Failed to remove file from Supabase storage: ${storagePath}`, error);
-        } else {
-          console.log(`🗑️ Successfully deleted from Supabase storage: ${storagePath}`);
-        }
+// Helper to extract all attachment URLs (supports both legacy single URL and JSON array up to 3 files)
+export function parseAttachmentUrls(attachmentUrl) {
+  if (!attachmentUrl || typeof attachmentUrl !== 'string') return [];
+  const raw = attachmentUrl.trim();
+  if (!raw) return [];
+  if (raw.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed
+          .map((item) => (typeof item === 'string' ? item : item?.url))
+          .filter((u) => typeof u === 'string' && u.trim());
       }
-    } else {
-      const match = url.match(/\/uploads\/([^?#]+)/);
-      if (match) {
-        const localPath = path.join(__dirname, 'uploads', decodeURIComponent(match[1]));
-        if (fs.existsSync(localPath)) {
-          fs.unlinkSync(localPath);
-          console.log(`🗑️ Successfully deleted local file: ${localPath}`);
-        }
-      }
+    } catch {
+      // fall through
     }
-  } catch (err) {
-    console.error('Error removing attachment file:', err);
+  }
+  return [raw];
+}
+
+// Helper function to remove one or multiple attachment files from Supabase Storage or local disk
+export async function removeAttachment(urlOrJson) {
+  const urls = parseAttachmentUrls(urlOrJson);
+  for (const url of urls) {
+    try {
+      if (isSupabase && supabase) {
+        const storagePath = extractStoragePath(url);
+        if (storagePath) {
+          const { error } = await supabase.storage.from('attachments').remove([storagePath]);
+          if (error) {
+            console.error(`Failed to remove file from Supabase storage: ${storagePath}`, error);
+          } else {
+            console.log(`🗑️ Successfully deleted from Supabase storage: ${storagePath}`);
+          }
+        }
+      } else {
+        const match = url.match(/\/uploads\/([^?#]+)/);
+        if (match) {
+          const localPath = path.join(__dirname, 'uploads', decodeURIComponent(match[1]));
+          if (fs.existsSync(localPath)) {
+            fs.unlinkSync(localPath);
+            console.log(`🗑️ Successfully deleted local file: ${localPath}`);
+          }
+        }
+      }
+    } catch (err) {
+      console.error('Error removing attachment file:', err);
+    }
   }
 }
 
@@ -594,8 +616,14 @@ export async function createMission(data) {
 export async function updateMission(id, data) {
   const existing = await getMissionById(id);
   if (existing && existing.attachment_url && data.attachment_url !== undefined && data.attachment_url !== existing.attachment_url) {
-    // Old attachment changed or removed -> delete previous file
-    await removeAttachment(existing.attachment_url);
+    // Only delete files that were removed from the mission
+    const oldUrls = parseAttachmentUrls(existing.attachment_url);
+    const newUrls = new Set(parseAttachmentUrls(data.attachment_url));
+    for (const oldUrl of oldUrls) {
+      if (!newUrls.has(oldUrl)) {
+        await removeAttachment(oldUrl);
+      }
+    }
   }
 
   if (isSupabase) {

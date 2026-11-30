@@ -25,7 +25,8 @@ import {
   getStaffMembers,
   createStaffMember,
   updateStaffMember,
-  deleteStaffMember
+  deleteStaffMember,
+  parseAttachmentUrls
 } from './db.js';
 import { generatePptxReport } from './pptExporter.js';
 
@@ -141,13 +142,20 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
   }
 });
 
-// Short link redirect for mission attachments: /f/:key
+// Short link redirect for mission attachments: /f/:key (supports /f/25, /f/25-2, /f/25-3)
 app.get('/f/:key', async (req, res) => {
   try {
     const key = req.params.key;
-    if (/^\d+$/.test(key)) {
-      const mission = await getMissionById(key);
-      if (mission && mission.attachment_url) return res.redirect(mission.attachment_url);
+    const idMatch = key.match(/^(\d+)(?:-(\d+))?$/);
+    if (idMatch) {
+      const missionId = idMatch[1];
+      const fileIdx = Math.max(1, parseInt(idMatch[2] || '1', 10)) - 1;
+      const mission = await getMissionById(missionId);
+      if (mission && mission.attachment_url) {
+        const urls = parseAttachmentUrls(mission.attachment_url);
+        const targetUrl = urls[fileIdx] || urls[0];
+        if (targetUrl) return res.redirect(targetUrl);
+      }
     }
     if (isSupabase && supabase) {
       const { data } = supabase.storage.from('attachments').getPublicUrl(key);
@@ -795,19 +803,10 @@ function buildDailyLineFlexMessage(dateStr, missions) {
     const timeStr = s && e ? `${s} - ${e}` : s ? s : 'ไม่ระบุเวลา';
     const locText = m.location ? `📍 ${m.location}` : '';
 
-    // Check if mission has attachment or description
-    const hasAttachment = Boolean(m.attachment_url);
+    // Check if mission has attachment(s) or description
+    const attachmentUrls = parseAttachmentUrls(m.attachment_url);
+    const hasAttachment = attachmentUrls.length > 0;
     const hasDescription = Boolean(m.description && m.description.trim());
-
-    // Resolve URL: attachment file URL if exists, else web app
-    let actionUrl = 'https://jobcomm.ict-oryor.site/';
-    if (hasAttachment) {
-      if (m.attachment_url.startsWith('http://') || m.attachment_url.startsWith('https://')) {
-        actionUrl = m.attachment_url;
-      } else {
-        actionUrl = `https://jobcomm.ict-oryor.site${m.attachment_url}`;
-      }
-    }
 
     const itemContents = [
       {
@@ -868,19 +867,24 @@ function buildDailyLineFlexMessage(dateStr, missions) {
       });
     }
 
-    // If has attachment or description, add direct button
+    // Add direct button(s) for each attachment (up to 3)
     if (hasAttachment) {
-      itemContents.push({
-        type: 'button',
-        style: 'secondary',
-        height: 'sm',
-        color: '#EFF6FF',
-        margin: 'sm',
-        action: {
-          type: 'uri',
-          label: '📎 ดูรายละเอียด / เปิดไฟล์',
-          uri: actionUrl
-        }
+      attachmentUrls.forEach((rawUrl, aIdx) => {
+        const uri = m.id
+          ? (aIdx === 0 ? `https://jobcomm.ict-oryor.site/f/${m.id}` : `https://jobcomm.ict-oryor.site/f/${m.id}-${aIdx + 1}`)
+          : (rawUrl.startsWith('http://') || rawUrl.startsWith('https://') ? rawUrl : `https://jobcomm.ict-oryor.site${rawUrl}`);
+        itemContents.push({
+          type: 'button',
+          style: 'secondary',
+          height: 'sm',
+          color: '#EFF6FF',
+          margin: aIdx === 0 ? 'sm' : 'xs',
+          action: {
+            type: 'uri',
+            label: attachmentUrls.length === 1 ? '📎 ดูรายละเอียด / เปิดไฟล์' : `📎 เปิดไฟล์แนบ ${aIdx + 1}`,
+            uri
+          }
+        });
       });
     }
 

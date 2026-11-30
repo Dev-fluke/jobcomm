@@ -1,6 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import type { Mission } from '../types';
-import { X, Save, FileText } from 'lucide-react';
+import { X, Save, FileText, Trash2, Upload } from 'lucide-react';
+import {
+  MAX_ATTACHMENTS,
+  parseAttachments,
+  serializeAttachments,
+  type AttachmentItem
+} from '../utils/attachments';
 
 interface EditMissionModalProps {
   mission: Mission | null;
@@ -28,10 +34,11 @@ export const EditMissionModal: React.FC<EditMissionModalProps> = ({
   const [assignee, setAssignee] = useState(mission.assignee || '');
   const [status, setStatus] = useState(mission.status);
   const [priority, setPriority] = useState(mission.priority);
-  const [attachmentUrl, setAttachmentUrl] = useState(mission.attachment_url || '');
-  const [attachmentName, setAttachmentName] = useState(mission.attachment_name || '');
-  const [attachmentType, setAttachmentType] = useState(mission.attachment_type || '');
+  const [attachments, setAttachments] = useState<AttachmentItem[]>(() =>
+    parseAttachments(mission)
+  );
   const [isUploading, setIsUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -48,15 +55,68 @@ export const EditMissionModal: React.FC<EditMissionModalProps> = ({
       setAssignee(mission.assignee || '');
       setStatus(mission.status);
       setPriority(mission.priority);
-      setAttachmentUrl(mission.attachment_url || '');
-      setAttachmentName(mission.attachment_name || '');
-      setAttachmentType(mission.attachment_type || '');
+      setAttachments(parseAttachments(mission));
     }
   }, [mission]);
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selectedFiles = Array.from(e.target.files || []);
+    if (selectedFiles.length === 0) return;
+
+    const remainingSlots = MAX_ATTACHMENTS - attachments.length;
+    if (remainingSlots <= 0) {
+      alert(`แนบไฟล์ได้สูงสุด ${MAX_ATTACHMENTS} ไฟล์ครับ`);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    const filesToUpload = selectedFiles.slice(0, remainingSlots);
+    if (selectedFiles.length > remainingSlots) {
+      alert(`แนบไฟล์ได้สูงสุด ${MAX_ATTACHMENTS} ไฟล์ ระบบจะอัปโหลดเฉพาะ ${remainingSlots} ไฟล์แรกที่เลือก`);
+    }
+
+    setIsUploading(true);
+    try {
+      const uploaded: AttachmentItem[] = [];
+      for (const file of filesToUpload) {
+        if (file.size > 25 * 1024 * 1024) {
+          alert(`ไฟล์ "${file.name}" มีขนาดเกิน 25MB`);
+          continue;
+        }
+        const formData = new FormData();
+        formData.append('file', file);
+        const res = await fetch('/api/upload', {
+          method: 'POST',
+          body: formData
+        });
+        const d = await res.json();
+        if (res.ok && d.success) {
+          uploaded.push({
+            url: d.url,
+            name: d.name || file.name,
+            type: d.type || file.type,
+            size: d.size || file.size
+          });
+        } else {
+          alert(d.error || `อัปโหลดไฟล์ "${file.name}" ไม่สำเร็จ`);
+        }
+      }
+      if (uploaded.length > 0) {
+        setAttachments((prev) => [...prev, ...uploaded].slice(0, MAX_ATTACHMENTS));
+      }
+    } catch (err) {
+      console.error(err);
+      alert('เกิดข้อผิดพลาดในการอัปโหลดไฟล์');
+    } finally {
+      setIsUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
+    const serializedAtt = serializeAttachments(attachments);
     const success = await onSave(mission.id, {
       title,
       category,
@@ -69,9 +129,7 @@ export const EditMissionModal: React.FC<EditMissionModalProps> = ({
       assignee,
       status,
       priority,
-      attachment_url: attachmentUrl || null,
-      attachment_name: attachmentName || null,
-      attachment_type: attachmentType || null
+      ...serializedAtt
     });
     setIsSubmitting(false);
     if (success) {
@@ -213,65 +271,82 @@ export const EditMissionModal: React.FC<EditMissionModalProps> = ({
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              ไฟล์แนบ (PDF หรือ รูปภาพ):
-            </label>
-            {attachmentUrl ? (
-              <div className="flex items-center justify-between p-2.5 bg-blue-50 border border-blue-200 rounded-lg text-xs">
-                <a
-                  href={attachmentUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 text-blue-800 font-semibold truncate hover:underline"
-                  title="คลิกเพื่อเปิดดูรายละเอียดไฟล์แนบ"
-                >
-                  <FileText className="w-4 h-4 text-blue-700 shrink-0" />
-                  <span>รายละเอียด</span> ↗
-                </a>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-bold text-slate-700">
+                ไฟล์แนบ PDF หรือ รูปภาพ (ไม่เกิน 25MB):
+              </label>
+              <span className="text-[11px] font-bold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+                {attachments.length}/{MAX_ATTACHMENTS} ไฟล์
+              </span>
+            </div>
+
+            {attachments.length > 0 && (
+              <div className="space-y-1.5">
+                {attachments.map((att, idx) => (
+                  <div
+                    key={`${att.url}-${idx}`}
+                    className="flex items-center justify-between p-2 bg-blue-50 border border-blue-200 rounded-lg text-xs gap-2"
+                  >
+                    <a
+                      href={att.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 text-blue-800 font-semibold min-w-0 hover:underline"
+                      title={att.name || `ไฟล์แนบ ${idx + 1}`}
+                    >
+                      <FileText className="w-4 h-4 text-blue-700 shrink-0" />
+                      <span className="truncate">
+                        {attachments.length === 1
+                          ? att.name || 'รายละเอียด'
+                          : `${idx + 1}. ${att.name || `ไฟล์แนบ ${idx + 1}`}`}
+                      </span>
+                      <span className="shrink-0">↗</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAttachments((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="text-red-600 hover:text-red-800 p-1 rounded hover:bg-red-50 shrink-0 inline-flex items-center gap-1 font-semibold"
+                      title="ลบไฟล์นี้"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>ลบ</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {attachments.length < MAX_ATTACHMENTS && (
+              <div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept="application/pdf,image/*"
+                  onChange={handleFileChange}
+                  disabled={isUploading}
+                  className="hidden"
+                />
                 <button
                   type="button"
-                  onClick={() => {
-                    setAttachmentUrl('');
-                    setAttachmentName('');
-                    setAttachmentType('');
-                  }}
-                  className="text-red-600 hover:text-red-800 text-xs font-semibold ml-2"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isUploading}
+                  className="w-full py-2 px-3 border border-dashed border-slate-400 hover:border-blue-600 rounded-lg bg-slate-50 hover:bg-blue-50/40 text-xs font-semibold text-slate-700 flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
                 >
-                  ลบไฟล์
+                  <Upload className="w-3.5 h-3.5 text-blue-700" />
+                  <span>
+                    {isUploading
+                      ? 'กำลังอัปโหลดไฟล์...'
+                      : attachments.length === 0
+                      ? 'คลิกเพื่อเลือกไฟล์ PDF หรือ รูปภาพ (สูงสุด 3 ไฟล์)'
+                      : `เพิ่มไฟล์อีก (เพิ่มได้อีก ${MAX_ATTACHMENTS - attachments.length} ไฟล์)`}
+                  </span>
                 </button>
               </div>
-            ) : (
-              <input
-                type="file"
-                accept="application/pdf,image/*"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  const formData = new FormData();
-                  formData.append('file', file);
-                  setIsUploading(true);
-                  try {
-                    const res = await fetch('/api/upload', {
-                      method: 'POST',
-                      body: formData
-                    });
-                    const d = await res.json();
-                    if (d.success) {
-                      setAttachmentUrl(d.url);
-                      setAttachmentName(d.name);
-                      setAttachmentType(d.type);
-                    }
-                  } catch (err) {
-                    console.error(err);
-                  } finally {
-                    setIsUploading(false);
-                  }
-                }}
-                className="w-full text-xs text-slate-600 border border-slate-300 rounded-md p-1.5 bg-slate-50"
-              />
             )}
-            {isUploading && <p className="text-[10px] text-blue-600 mt-1">กำลังอัปโหลดไฟล์...</p>}
           </div>
 
           <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
@@ -284,8 +359,8 @@ export const EditMissionModal: React.FC<EditMissionModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="px-5 py-2 text-xs font-bold bg-blue-800 hover:bg-blue-900 text-white rounded-lg shadow-sm flex items-center gap-1.5"
+              disabled={isSubmitting || isUploading}
+              className="px-5 py-2 text-xs font-bold bg-blue-800 hover:bg-blue-900 text-white rounded-lg shadow-sm flex items-center gap-1.5 disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
               <span>บันทึกการแก้ไข</span>

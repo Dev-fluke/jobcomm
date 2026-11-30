@@ -1,3 +1,5 @@
+import { parseAttachments } from './attachments';
+
 // Thai month abbreviations matching Thai military / official conventions
 const THAI_MONTHS_SHORT = [
   'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
@@ -345,9 +347,20 @@ export function formatDayMissionsForLine(dateKey: string, items: any[]): string 
       block += `\nรายละเอียด : ${m.description.trim()}`;
     }
 
-    if (m.attachment_url) {
-      const attachLink = m.id ? `https://jobcomm.ict-oryor.site/f/${m.id}` : (m.attachment_url.startsWith('http') ? m.attachment_url : `https://jobcomm.ict-oryor.site${m.attachment_url}`);
+    const attachments = parseAttachments(m);
+    if (attachments.length === 1) {
+      const att = attachments[0];
+      const attachLink = m.id
+        ? `https://jobcomm.ict-oryor.site/f/${m.id}`
+        : (att.url.startsWith('http') ? att.url : `https://jobcomm.ict-oryor.site${att.url}`);
       block += `\nเอกสารแนบ : ${attachLink}`;
+    } else if (attachments.length > 1) {
+      attachments.forEach((att, idx) => {
+        const attachLink = m.id
+          ? (idx === 0 ? `https://jobcomm.ict-oryor.site/f/${m.id}` : `https://jobcomm.ict-oryor.site/f/${m.id}-${idx + 1}`)
+          : (att.url.startsWith('http') ? att.url : `https://jobcomm.ict-oryor.site${att.url}`);
+        block += `\nเอกสารแนบ ${idx + 1} : ${attachLink}`;
+      });
     }
     
     return block;
@@ -396,9 +409,20 @@ export function formatMissionForLine(
     lines.push(`รายละเอียด : ${mission.description.trim()}`);
   }
   
-  if (mission.attachment_url) {
-    const attachLink = mission.id ? `https://jobcomm.ict-oryor.site/f/${mission.id}` : (mission.attachment_url.startsWith('http') ? mission.attachment_url : `https://jobcomm.ict-oryor.site${mission.attachment_url}`);
+  const attachments = parseAttachments(mission);
+  if (attachments.length === 1) {
+    const att = attachments[0];
+    const attachLink = mission.id
+      ? `https://jobcomm.ict-oryor.site/f/${mission.id}`
+      : (att.url.startsWith('http') ? att.url : `https://jobcomm.ict-oryor.site${att.url}`);
     lines.push(`เอกสารแนบ : ${attachLink}`);
+  } else if (attachments.length > 1) {
+    attachments.forEach((att, idx) => {
+      const attachLink = mission.id
+        ? (idx === 0 ? `https://jobcomm.ict-oryor.site/f/${mission.id}` : `https://jobcomm.ict-oryor.site/f/${mission.id}-${idx + 1}`)
+        : (att.url.startsWith('http') ? att.url : `https://jobcomm.ict-oryor.site${att.url}`);
+      lines.push(`เอกสารแนบ ${idx + 1} : ${attachLink}`);
+    });
   }
 
   return lines.join('\n');
