@@ -6,6 +6,7 @@ import { SidebarDrawer } from './components/SidebarDrawer';
 import { TodayMissionsView } from './components/TodayMissionsView';
 import { OtherMissionsView } from './components/OtherMissionsView';
 import { AddMissionView } from './components/AddMissionView';
+import { CreatedMissionSuccessView } from './components/CreatedMissionSuccessView';
 import { TvDisplayView } from './components/TvDisplayView';
 import { DesktopTableView } from './components/DesktopTableView';
 import { EditMissionModal } from './components/EditMissionModal';
@@ -33,8 +34,14 @@ export function App() {
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
-  // Edit modal
+  // Edit modal & latest created mission preview
   const [editingMission, setEditingMission] = useState<Mission | null>(null);
+  const [latestCreatedMission, setLatestCreatedMission] = useState<Mission | null>(null);
+
+  const handleTabChange = (tab: ActiveTab) => {
+    setLatestCreatedMission(null);
+    setActiveTab(tab);
+  };
 
   // Live ticking clock for dynamic countdowns and TV mode
   const [now, setNow] = useState<Date>(new Date());
@@ -144,9 +151,14 @@ export function App() {
         throw new Error(err.error || 'ไม่สามารถบันทึกภารกิจได้');
       }
 
+      const result = await res.json();
       await fetchData();
       showToast('บันทึกข้อมูลภารกิจเรียบร้อยแล้ว');
-      setActiveTab('today');
+      if (result?.data) {
+        setLatestCreatedMission(result.data);
+      } else {
+        setActiveTab('today');
+      }
       return true;
     } catch (err: any) {
       showToast(err.message || 'เกิดข้อผิดพลาดในการบันทึก', 'error');
@@ -168,7 +180,11 @@ export function App() {
         throw new Error(err.error || 'ไม่สามารถแก้ไขภารกิจได้');
       }
 
+      const result = await res.json();
       await fetchData();
+      if (latestCreatedMission && latestCreatedMission.id === id && result?.data) {
+        setLatestCreatedMission(result.data);
+      }
       showToast('บันทึกการแก้ไขเรียบร้อยแล้ว');
       return true;
     } catch (err: any) {
@@ -223,6 +239,10 @@ export function App() {
         throw new Error('ไม่สามารถลบภารกิจได้');
       }
 
+      if (latestCreatedMission && latestCreatedMission.id === id) {
+        setLatestCreatedMission(null);
+        setActiveTab('today');
+      }
       await fetchData();
       showToast('ลบภารกิจเรียบร้อยแล้ว');
     } catch (err: any) {
@@ -297,7 +317,7 @@ export function App() {
       {/* Main Wireframe Header */}
       <Header
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={handleTabChange}
         onOpenSidebar={() => setIsSidebarOpen(true)}
         todayDateStr={todayDateStr}
         onRefresh={fetchData}
@@ -309,7 +329,7 @@ export function App() {
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={handleTabChange}
       />
 
       {/* Main Content Area */}
@@ -347,11 +367,30 @@ export function App() {
         )}
 
         {activeTab === 'add' && (
-          <AddMissionView
-            onAddMission={handleAddMission}
-            onCancel={() => setActiveTab('today')}
-            defaultDate={addMissionDatePrefill}
-          />
+          latestCreatedMission ? (
+            <CreatedMissionSuccessView
+              mission={latestCreatedMission}
+              todayDateStr={todayDateStr}
+              now={now}
+              onEdit={(m) => setEditingMission(m)}
+              onDelete={handleDeleteMission}
+              onAddAnother={() => setLatestCreatedMission(null)}
+              onGoBack={() => {
+                const isToday =
+                  latestCreatedMission.start_date <= todayDateStr &&
+                  (latestCreatedMission.end_date || latestCreatedMission.start_date) >= todayDateStr;
+                setLatestCreatedMission(null);
+                setActiveTab(isToday ? 'today' : 'other');
+              }}
+              onToast={showToast}
+            />
+          ) : (
+            <AddMissionView
+              onAddMission={handleAddMission}
+              onCancel={() => setActiveTab('today')}
+              defaultDate={addMissionDatePrefill}
+            />
+          )
         )}
 
         {activeTab === 'table' && (
