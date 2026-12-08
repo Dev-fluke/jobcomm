@@ -405,7 +405,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
     const legendRows = Math.ceil(activeTopics.length / cols);
     const legendRowHeight = 38;
     const legendBoxHeight = 28 + legendRows * legendRowHeight + 16;
-    const legendY = mode === 'both' ? 465 : 435;
+    const legendY = mode === 'both' ? 505 : 475;
     const height = legendY + legendBoxHeight + 28;
 
     const canvas = document.createElement('canvas');
@@ -420,24 +420,44 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, width, height);
 
-    // Top Header Banner
+    // Top Header Banner (taller to showcase prominent total badge)
     ctx.fillStyle = '#1E3A8A';
-    ctx.fillRect(0, 0, width, 84);
+    ctx.fillRect(0, 0, width, 128);
 
     ctx.fillStyle = '#FFFFFF';
     ctx.font = `bold 34px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
     ctx.fillText('ผลการปฏิบัติงาน ผสส.อย. (ด้านการสนับสนุน)', width / 2, 38);
 
-    ctx.fillStyle = '#BFDBFE';
-    ctx.font = `bold 21px ${FONT_FAMILY}`;
-    ctx.fillText(`${dateRangeSubtitle}  •  รวมทั้งหมด ${toThaiDigits(totalCount)} ครั้ง`, width / 2, 68);
+    ctx.fillStyle = '#DBEAFE';
+    ctx.font = `bold 22px ${FONT_FAMILY}`;
+    ctx.fillText(dateRangeSubtitle, width / 2, 68);
+
+    // Prominent Total Pill Badge: "รวมทั้งหมด XX ครั้ง"
+    const totalBadgeText = `รวมทั้งหมด ${toThaiDigits(totalCount)} ครั้ง`;
+    ctx.font = `bold 30px ${FONT_FAMILY}`;
+    const textMetrics = ctx.measureText(totalBadgeText);
+    const pillW = Math.max(240, textMetrics.width + 52);
+    const pillH = 38;
+    const pillX = (width - pillW) / 2;
+    const pillY = 80;
+
+    ctx.fillStyle = '#FACC15';
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, 19);
+    ctx.fill();
+
+    ctx.fillStyle = '#0F172A';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(totalBadgeText, width / 2, pillY + pillH / 2 + 1);
+    ctx.textBaseline = 'alphabetic';
 
     const drawPie = (centerX: number, centerY: number, radius: number) => {
       ctx.fillStyle = '#1E293B';
       ctx.font = `bold 26px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
-      ctx.fillText('แผนภูมิวงกลม (สัดส่วนภารกิจ)', centerX, 122);
+      ctx.fillText('แผนภูมิวงกลม (สัดส่วนภารกิจ)', centerX, 162);
 
       let startAngle = -Math.PI / 2;
       activeTopics.forEach((t) => {
@@ -477,7 +497,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
       ctx.fillStyle = '#1E293B';
       ctx.font = `bold 26px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
-      ctx.fillText('แผนภูมิแท่ง (จำนวนครั้งแต่ละภารกิจ)', startX + boxW / 2, 122);
+      ctx.fillText('แผนภูมิแท่ง (จำนวนครั้งแต่ละภารกิจ)', startX + boxW / 2, 162);
 
       const chartLeft = startX + 36;
       const chartRight = startX + boxW - 24;
@@ -534,12 +554,12 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
     };
 
     if (mode === 'both') {
-      drawPie(275, 285, 135);
-      drawBar(560, 135, 600, 315);
+      drawPie(275, 325, 135);
+      drawBar(560, 175, 600, 315);
     } else if (mode === 'pie') {
-      drawPie(width / 2, 275, 135);
+      drawPie(width / 2, 315, 135);
     } else {
-      drawBar(60, 135, width - 120, 295);
+      drawBar(60, 175, width - 120, 295);
     }
 
     // Bottom Legend Box (dynamically sized, never overflows!)
