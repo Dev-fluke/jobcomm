@@ -340,7 +340,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
   const pieSlices = (() => {
     if (totalCount === 0) return [];
     if (activeTopics.length === 1) {
-      return [{ topic: activeTopics[0], fullCircle: true, path: '', labelX: 150, labelY: 150, pct: 100 }];
+      return [{ topic: activeTopics[0], fullCircle: true, path: '', labelX: 150, labelY: 150, pct: 100, fraction: 1 }];
     }
     let cumulative = 0;
     const cx = 150;
@@ -364,9 +364,9 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
       const labelR = r * 0.62;
       const labelX = cx + labelR * Math.cos(midAngle);
       const labelY = cy + labelR * Math.sin(midAngle);
-      const pct = Math.round(fraction * 1000) / 10;
+      const pct = Math.round(fraction * 100);
 
-      return { topic, fullCircle: false, path, labelX, labelY, pct };
+      return { topic, fullCircle: false, path, labelX, labelY, pct, fraction };
     });
   })();
 
@@ -409,7 +409,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
     const sideItemHeight = activeTopics.length >= 4 ? 96 : 104;
     const sideBoxPadY = 20;
     const sideLegendBoxHeight = sideBoxPadY * 2 + activeTopics.length * sideItemHeight;
-    const sideContentTop = 196;
+    const sideContentTop = 160;
     const sideContentHeight = Math.max(pieRadius * 2 + 24, sideLegendBoxHeight);
     const sideCenterY = sideContentTop + sideContentHeight / 2;
 
@@ -425,7 +425,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
       ? 505
       : 475;
     const height = isSidePieLegend
-      ? sideContentTop + sideContentHeight + 32
+      ? sideContentTop + sideContentHeight + 28
       : legendY + legendBoxHeight + 28;
 
     const canvas = document.createElement('canvas');
@@ -477,15 +477,18 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
       centerX: number,
       centerY: number,
       radius: number,
+      showTitle: boolean = true,
       titleX: number = centerX,
       titleY: number = 162,
       titleFontSize: number = 26,
       pctFontSize: number = 22
     ) => {
-      ctx.fillStyle = '#1E293B';
-      ctx.font = `bold ${titleFontSize}px ${FONT_FAMILY}`;
-      ctx.textAlign = 'center';
-      ctx.fillText('แผนภูมิวงกลม (สัดส่วนภารกิจ)', titleX, titleY);
+      if (showTitle) {
+        ctx.fillStyle = '#1E293B';
+        ctx.font = `bold ${titleFontSize}px ${FONT_FAMILY}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('แผนภูมิวงกลม (สัดส่วนภารกิจ)', titleX, titleY);
+      }
 
       let startAngle = -Math.PI / 2;
       activeTopics.forEach((t) => {
@@ -503,13 +506,13 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
         ctx.strokeStyle = '#FFFFFF';
         ctx.stroke();
 
-        // Percentage inside slice
+        // Percentage inside slice (rounded integer, no decimals)
         if (fraction >= 0.05) {
           const isFull = activeTopics.length === 1;
           const midAngle = startAngle + sliceAngle / 2;
           const tx = isFull ? centerX : centerX + radius * 0.62 * Math.cos(midAngle);
           const ty = isFull ? centerY : centerY + radius * 0.62 * Math.sin(midAngle);
-          const pct = toThaiDigits((fraction * 100).toFixed(1).replace(/\.0$/, ''));
+          const pct = toThaiDigits(Math.round(fraction * 100));
           ctx.fillStyle = '#FFFFFF';
           ctx.font = `bold ${pctFontSize}px ${FONT_FAMILY}`;
           ctx.textAlign = 'center';
@@ -583,10 +586,10 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
     };
 
     if (mode === 'both') {
-      drawPie(275, 325, 135);
+      drawPie(275, 325, 135, true);
       drawBar(560, 175, 600, 315);
     } else if (isSidePieLegend) {
-      drawPie(230, sideCenterY, pieRadius, width / 2, 172, 28, 26);
+      drawPie(230, sideCenterY, pieRadius, false, width / 2, 172, 28, 26);
     } else {
       drawBar(60, 175, width - 120, 295);
     }
@@ -621,7 +624,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
       activeTopics.forEach((t, idx) => {
         const rowTop = legendY + sideBoxPadY + idx * sideItemHeight;
         const rowCenterY = rowTop + sideItemHeight / 2;
-        const pct = toThaiDigits(((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, ''));
+        const pct = toThaiDigits(Math.round((t.count / totalCount) * 100));
 
         if (idx > 0) {
           ctx.strokeStyle = '#E2E8F0';
@@ -669,7 +672,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
         const row = Math.floor(idx / cols);
         const lx = 58 + col * ((width - 116) / cols);
         const ly = legendY + 42 + row * legendRowHeight;
-        const pct = toThaiDigits(((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, ''));
+        const pct = toThaiDigits(Math.round((t.count / totalCount) * 100));
 
         ctx.fillStyle = t.color;
         ctx.beginPath();
@@ -764,7 +767,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {topics.map((t) => {
-                const pct = totalCount > 0 ? ((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, '') : '0';
+                const pct = totalCount > 0 ? Math.round((t.count / totalCount) * 100) : 0;
                 return (
                   <div
                     key={t.key}
@@ -897,10 +900,12 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
               {/* Pie Chart */}
               {(chartType === 'both' || chartType === 'pie') && (
                 <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col items-center">
-                  <h4 className="text-sm sm:text-base font-bold text-slate-800 mb-3 flex items-center gap-1.5">
-                    <PieChart className="w-4 h-4 text-blue-700" />
-                    <span>แผนภูมิวงกลม (สัดส่วนภารกิจ)</span>
-                  </h4>
+                  {chartType === 'both' && (
+                    <h4 className="text-sm sm:text-base font-bold text-slate-800 mb-3 flex items-center gap-1.5">
+                      <PieChart className="w-4 h-4 text-blue-700" />
+                      <span>แผนภูมิวงกลม (สัดส่วนภารกิจ)</span>
+                    </h4>
+                  )}
 
                   <div
                     className={`w-full flex items-center justify-center ${
@@ -932,7 +937,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
                         ) : (
                           <g key={slice.topic.key}>
                             <path d={slice.path} fill={slice.topic.color} stroke="#FFFFFF" strokeWidth="2.5" />
-                            {slice.pct >= 5 && (
+                            {slice.fraction >= 0.05 && (
                               <text
                                 x={slice.labelX}
                                 y={slice.labelY}
@@ -959,7 +964,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
                       }
                     >
                       {activeTopics.map((t) => {
-                        const pct = ((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, '');
+                        const pct = Math.round((t.count / totalCount) * 100);
                         return chartType === 'pie' ? (
                           <div key={t.key} className="flex items-center gap-3.5 px-4 py-3.5">
                             <span
@@ -1003,7 +1008,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
                   <div className="flex-1 flex flex-col justify-center space-y-4 py-2">
                     {activeTopics.map((t) => {
                       const widthPct = Math.max(8, Math.round((t.count / maxCount) * 100));
-                      const sharePct = ((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, '');
+                      const sharePct = Math.round((t.count / totalCount) * 100);
                       return (
                         <div key={t.key} className="space-y-1">
                           <div className="flex items-center justify-between text-xs gap-2">
