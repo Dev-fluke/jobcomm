@@ -1,0 +1,766 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import type { Mission } from '../types';
+import { copyTextToClipboard, formatThaiDateShort } from '../utils/thaiDate';
+import {
+  X,
+  PieChart,
+  BarChart3,
+  Download,
+  Copy,
+  Check,
+  RotateCcw
+} from 'lucide-react';
+
+const API_BASE = import.meta.env.VITE_API_URL || '/api';
+
+const THAI_DIGITS = ['๐', '๑', '๒', '๓', '๔', '๕', '๖', '๗', '๘', '๙'];
+function toThaiDigits(val: number | string): string {
+  return String(val).replace(/[0-9]/g, (d) => THAI_DIGITS[Number(d)] || d);
+}
+
+interface MissionChartModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  missions: Mission[];
+  dateFrom?: string;
+  dateTo?: string;
+  onToast?: (text: string, type?: 'success' | 'error') => void;
+}
+
+interface ChartTopic {
+  key: 'meeting' | 'sound' | 'lecturer' | 'training';
+  label: string;
+  shortLabel: string;
+  color: string;
+  bgClass: string;
+  borderClass: string;
+  textClass: string;
+  count: number;
+}
+
+const DEFAULT_GROUP1_LOCS = ['ห้องประชุม อย.1', 'ห้องประชุม อย.3', 'ห้องประชุม ศยพ.ศปก.ทอ.'];
+const DEFAULT_GROUP2_LOCS = [
+  'ห้องประชุม อย.2',
+  'โรงเลี้ยง พัน.2 กรม ปพ.อย.',
+  'ลานอเนกประสงค์ อาคารรณนภากาศ',
+  'ห้องโถง บก.อย.',
+  'หอพระไพรีพินาศ'
+];
+
+export const MissionChartModal: React.FC<MissionChartModalProps> = ({
+  isOpen,
+  onClose,
+  missions,
+  dateFrom,
+  dateTo,
+  onToast
+}) => {
+  const [group1Locs, setGroup1Locs] = useState<string[]>(DEFAULT_GROUP1_LOCS);
+  const [group2Locs, setGroup2Locs] = useState<string[]>(DEFAULT_GROUP2_LOCS);
+  const [chartType, setChartType] = useState<'both' | 'pie' | 'bar'>('both');
+  const [manualOverrides, setManualOverrides] = useState<Record<string, number | undefined>>({});
+  const [isCopied, setIsCopied] = useState(false);
+
+  // Load dynamic location groups from /api/pptx/rules when modal opens
+  useEffect(() => {
+    if (!isOpen) return;
+    setManualOverrides({});
+    fetch(`${API_BASE}/pptx/rules`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && data.data) {
+          if (Array.isArray(data.data.group1Locations)) {
+            setGroup1Locs(data.data.group1Locations);
+          }
+          if (Array.isArray(data.data.group2Locations)) {
+            setGroup2Locs(data.data.group2Locations);
+          }
+        }
+      })
+      .catch(() => {});
+  }, [isOpen]);
+
+  // Auto-count missions into the 4 topics
+  const autoCounts = useMemo(() => {
+    const counts = {
+      meeting: 0,
+      sound: 0,
+      lecturer: 0,
+      training: 0
+    };
+
+    const matchesLoc = (locStr: string, list: string[]) => {
+      const norm = locStr.replace(/\s+/g, '');
+      return list.some((l) => {
+        const t = (l || '').trim();
+        if (!t) return false;
+        return locStr.includes(t) || norm.includes(t.replace(/\s+/g, ''));
+      });
+    };
+
+    for (const m of missions) {
+      const title = (m.title || '').trim();
+      const desc = (m.description || '').trim();
+      const cat = (m.category || '').trim();
+      const loc = (m.location || '').trim();
+      const combined = `${title} ${desc} ${cat}`;
+
+      // 1. สนับสนุน อาจารย์ผู้บรรยาย
+      if (
+        (combined.includes('อาจารย์ผู้บรรยาย') ||
+          combined.includes('ผู้บรรยาย') ||
+          combined.includes('วิทยากร')) &&
+        !combined.includes('ฟังบรรยาย') &&
+        !combined.includes('เข้ารับการอบรม')
+      ) {
+        counts.lecturer += 1;
+        continue;
+      }
+
+      // 2. สนับสนุน จนท.เข้ารับการอบรมและฟังบรรยาย
+      if (
+        combined.includes('เข้ารับการอบรม') ||
+        combined.includes('ฟังบรรยาย') ||
+        combined.includes('อบรม') ||
+        combined.includes('สัมมนา')
+      ) {
+        counts.training += 1;
+        continue;
+      }
+
+      // 3. สนับสนุน จนท.ควบคุมห้องประชุม
+      if (matchesLoc(loc, group1Locs) || combined.includes('ควบคุมห้องประชุม')) {
+        counts.meeting += 1;
+        continue;
+      }
+
+      // 4. สนับสนุน จนท.และจัดเครื่องขยายเสียง
+      if (
+        matchesLoc(loc, group2Locs) ||
+        combined.includes('เครื่องขยายเสียง') ||
+        combined.includes('เครื่องเสียง')
+      ) {
+        counts.sound += 1;
+        continue;
+      }
+    }
+
+    return counts;
+  }, [missions, group1Locs, group2Locs]);
+
+  const topics: ChartTopic[] = useMemo(() => {
+    const getCount = (key: ChartTopic['key']) =>
+      manualOverrides[key] !== undefined ? Math.max(0, manualOverrides[key]!) : autoCounts[key];
+
+    return [
+      {
+        key: 'meeting',
+        label: 'สนับสนุน จนท.ควบคุมห้องประชุม',
+        shortLabel: 'ควบคุมห้องประชุม',
+        color: '#2563EB',
+        bgClass: 'bg-blue-50',
+        borderClass: 'border-blue-200',
+        textClass: 'text-blue-900',
+        count: getCount('meeting')
+      },
+      {
+        key: 'sound',
+        label: 'สนับสนุน จนท.และจัดเครื่องขยายเสียง',
+        shortLabel: 'จัดเครื่องขยายเสียง',
+        color: '#10B981',
+        bgClass: 'bg-emerald-50',
+        borderClass: 'border-emerald-200',
+        textClass: 'text-emerald-900',
+        count: getCount('sound')
+      },
+      {
+        key: 'lecturer',
+        label: 'สนับสนุน อาจารย์ผู้บรรยาย',
+        shortLabel: 'อาจารย์ผู้บรรยาย',
+        color: '#F59E0B',
+        bgClass: 'bg-amber-50',
+        borderClass: 'border-amber-200',
+        textClass: 'text-amber-900',
+        count: getCount('lecturer')
+      },
+      {
+        key: 'training',
+        label: 'สนับสนุน จนท.เข้ารับการอบรมและฟังบรรยาย',
+        shortLabel: 'อบรมและฟังบรรยาย',
+        color: '#8B5CF6',
+        bgClass: 'bg-purple-50',
+        borderClass: 'border-purple-200',
+        textClass: 'text-purple-900',
+        count: getCount('training')
+      }
+    ];
+  }, [autoCounts, manualOverrides]);
+
+  // Only topics with count > 0 appear in charts ("ถ้าไม่มีไม่แสดงในแผนภูมิ")
+  const activeTopics = useMemo(() => topics.filter((t) => t.count > 0), [topics]);
+  const totalCount = useMemo(
+    () => activeTopics.reduce((sum, t) => sum + t.count, 0),
+    [activeTopics]
+  );
+  const maxCount = useMemo(
+    () => Math.max(1, ...activeTopics.map((t) => t.count)),
+    [activeTopics]
+  );
+
+  const dateRangeSubtitle = useMemo(() => {
+    if (dateFrom && dateTo) {
+      return `ช่วงวันที่ ${formatThaiDateShort(dateFrom)} - ${formatThaiDateShort(dateTo)}`;
+    }
+    if (dateFrom) return `ตั้งแต่วันที่ ${formatThaiDateShort(dateFrom)}`;
+    if (dateTo) return `ถึงวันที่ ${formatThaiDateShort(dateTo)}`;
+    return 'สรุปข้อมูลภารกิจทั้งหมดในตาราง';
+  }, [dateFrom, dateTo]);
+
+  if (!isOpen) return null;
+
+  // Compute SVG Pie slices for activeTopics only
+  const pieSlices = (() => {
+    if (totalCount === 0) return [];
+    if (activeTopics.length === 1) {
+      return [{ topic: activeTopics[0], fullCircle: true, path: '', labelX: 150, labelY: 150, pct: 100 }];
+    }
+    let cumulative = 0;
+    const cx = 150;
+    const cy = 150;
+    const r = 115;
+
+    return activeTopics.map((topic) => {
+      const fraction = topic.count / totalCount;
+      const startAngle = cumulative * 2 * Math.PI - Math.PI / 2;
+      cumulative += fraction;
+      const endAngle = cumulative * 2 * Math.PI - Math.PI / 2;
+      const midAngle = (startAngle + endAngle) / 2;
+
+      const x1 = cx + r * Math.cos(startAngle);
+      const y1 = cy + r * Math.sin(startAngle);
+      const x2 = cx + r * Math.cos(endAngle);
+      const y2 = cy + r * Math.sin(endAngle);
+      const largeArc = fraction > 0.5 ? 1 : 0;
+
+      const path = `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2} Z`;
+      const labelR = r * 0.62;
+      const labelX = cx + labelR * Math.cos(midAngle);
+      const labelY = cy + labelR * Math.sin(midAngle);
+      const pct = Math.round(fraction * 1000) / 10;
+
+      return { topic, fullCircle: false, path, labelX, labelY, pct };
+    });
+  })();
+
+  // Copy 4-line summary text (formatted cleanly with Thai digits)
+  const handleCopySummary = async () => {
+    const lines = [
+      `📊 สรุปสถิติการปฏิบัติภารกิจ (${dateRangeSubtitle})`,
+      ...topics.map((t) =>
+        t.count > 0
+          ? `${t.label} จำนวน ${toThaiDigits(t.count)} ครั้ง`
+          : `${t.label} จำนวน - ครั้ง`
+      ),
+      `รวมทั้งหมด ${toThaiDigits(totalCount)} ครั้ง`
+    ];
+    const ok = await copyTextToClipboard(lines.join('\n'));
+    if (ok) {
+      setIsCopied(true);
+      onToast?.('คัดลอกข้อความสรุปสถิติเรียบร้อยแล้ว', 'success');
+      setTimeout(() => setIsCopied(false), 2000);
+    } else {
+      onToast?.('ไม่สามารถคัดลอกข้อความได้', 'error');
+    }
+  };
+
+  // Export crisp high-DPI PNG image via HTML5 Canvas
+  const handleDownloadPNG = (mode: 'pie' | 'bar' | 'both') => {
+    if (activeTopics.length === 0) {
+      onToast?.('ไม่มีข้อมูลสำหรับสร้างแผนภูมิ', 'error');
+      return;
+    }
+
+    const scale = 2;
+    const width = mode === 'both' ? 1160 : 760;
+    const height = mode === 'both' ? 620 : 540;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.scale(scale, scale);
+
+    // Background
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
+
+    // Top Header Banner
+    ctx.fillStyle = '#1E3A8A';
+    ctx.fillRect(0, 0, width, 74);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 24px "Sarabun", "Tahoma", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('สรุปสถิติการปฏิบัติภารกิจ แผนกสื่อสาร อย.', width / 2, 34);
+
+    ctx.fillStyle = '#BFDBFE';
+    ctx.font = '15px "Sarabun", "Tahoma", sans-serif';
+    ctx.fillText(`${dateRangeSubtitle}  •  รวมทั้งหมด ${toThaiDigits(totalCount)} ครั้ง`, width / 2, 58);
+
+    const drawPie = (centerX: number, centerY: number, radius: number) => {
+      ctx.fillStyle = '#1E293B';
+      ctx.font = 'bold 18px "Sarabun", "Tahoma", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('แผนภูมิวงกลม (สัดส่วนภารกิจ)', centerX, 112);
+
+      let startAngle = -Math.PI / 2;
+      activeTopics.forEach((t) => {
+        const fraction = t.count / totalCount;
+        const sliceAngle = fraction * Math.PI * 2;
+        const endAngle = startAngle + sliceAngle;
+
+        ctx.beginPath();
+        ctx.moveTo(centerX, centerY);
+        ctx.arc(centerX, centerY, radius, startAngle, endAngle);
+        ctx.closePath();
+        ctx.fillStyle = t.color;
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.stroke();
+
+        // Percentage inside slice
+        if (fraction >= 0.05) {
+          const midAngle = startAngle + sliceAngle / 2;
+          const tx = centerX + radius * 0.62 * Math.cos(midAngle);
+          const ty = centerY + radius * 0.62 * Math.sin(midAngle);
+          const pct = (fraction * 100).toFixed(1).replace(/\.0$/, '');
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = 'bold 15px "Sarabun", "Tahoma", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`${pct}%`, tx, ty);
+        }
+
+        startAngle = endAngle;
+      });
+      ctx.textBaseline = 'alphabetic';
+    };
+
+    const drawBar = (startX: number, startY: number, boxW: number, boxH: number) => {
+      ctx.fillStyle = '#1E293B';
+      ctx.font = 'bold 18px "Sarabun", "Tahoma", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('แผนภูมิแท่ง (จำนวนครั้งแต่ละภารกิจ)', startX + boxW / 2, 112);
+
+      const chartLeft = startX + 36;
+      const chartRight = startX + boxW - 24;
+      const chartTop = startY + 26;
+      const chartBottom = startY + boxH - 64;
+      const chartW = chartRight - chartLeft;
+      const chartH = chartBottom - chartTop;
+
+      // Grid lines
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 1;
+      for (let g = 0; g <= 4; g++) {
+        const y = chartBottom - (chartH * g) / 4;
+        ctx.beginPath();
+        ctx.moveTo(chartLeft, y);
+        ctx.lineTo(chartRight, y);
+        ctx.stroke();
+      }
+
+      // Axes
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(chartLeft, chartTop);
+      ctx.lineTo(chartLeft, chartBottom);
+      ctx.lineTo(chartRight, chartBottom);
+      ctx.stroke();
+
+      const slotW = chartW / activeTopics.length;
+      const barW = Math.min(72, slotW * 0.56);
+
+      activeTopics.forEach((t, i) => {
+        const barH = (t.count / maxCount) * (chartH - 18);
+        const bx = chartLeft + i * slotW + (slotW - barW) / 2;
+        const by = chartBottom - barH;
+
+        // Bar
+        ctx.fillStyle = t.color;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, barW, barH, [6, 6, 0, 0]);
+        ctx.fill();
+
+        // Count above bar
+        ctx.fillStyle = '#0F172A';
+        ctx.font = 'bold 15px "Sarabun", "Tahoma", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${toThaiDigits(t.count)} ครั้ง`, bx + barW / 2, by - 8);
+
+        // Label below bar
+        ctx.fillStyle = '#334155';
+        ctx.font = 'bold 13px "Sarabun", "Tahoma", sans-serif';
+        ctx.fillText(t.shortLabel, bx + barW / 2, chartBottom + 22);
+      });
+    };
+
+    if (mode === 'both') {
+      drawPie(260, 275, 130);
+      drawBar(540, 125, 580, 325);
+    } else if (mode === 'pie') {
+      drawPie(width / 2, 260, 130);
+    } else {
+      drawBar(60, 125, width - 120, 300);
+    }
+
+    // Bottom Legend Box (only activeTopics!)
+    const legendY = mode === 'both' ? 468 : 420;
+    ctx.fillStyle = '#F8FAFC';
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(36, legendY, width - 72, height - legendY - 24, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    const cols = mode === 'both' ? 2 : 1;
+    activeTopics.forEach((t, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const lx = 58 + col * ((width - 116) / cols);
+      const ly = legendY + 32 + row * 34;
+      const pct = ((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, '');
+
+      ctx.fillStyle = t.color;
+      ctx.beginPath();
+      ctx.roundRect(lx, ly - 12, 16, 16, 4);
+      ctx.fill();
+
+      ctx.fillStyle = '#0F172A';
+      ctx.font = 'bold 15px "Sarabun", "Tahoma", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`${t.label} : จำนวน ${toThaiDigits(t.count)} ครั้ง (${pct}%)`, lx + 26, ly + 1);
+    });
+
+    const link = document.createElement('a');
+    link.download = `JobComm_Chart_${mode}_${Date.now()}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+    onToast?.('ดาวน์โหลดภาพแผนภูมิ PNG เรียบร้อยแล้ว', 'success');
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+      <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full overflow-hidden border border-slate-300 animate-in zoom-in-95 duration-150">
+        {/* Header */}
+        <div className="bg-gradient-to-r from-indigo-900 to-blue-800 text-white px-5 py-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <PieChart className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="font-bold text-base sm:text-lg leading-tight truncate">
+                สร้างแผนภูมิภาพและแผนภูมิวงกลม
+              </h3>
+              <p className="text-xs text-blue-200 truncate">
+                {dateRangeSubtitle} • พบภารกิจที่เข้าเกณฑ์ {toThaiDigits(totalCount)} ครั้ง
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-blue-200 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-5 max-h-[82vh] overflow-y-auto">
+          {/* Summary & Editable Counts Grid (4 Topics) */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-700">
+                สรุปจำนวนตามหัวข้อ (รายการที่เป็น 0 จะไม่แสดงในแผนภูมิ):
+              </span>
+              <div className="flex items-center gap-2">
+                {Object.keys(manualOverrides).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setManualOverrides({})}
+                    className="text-xs font-semibold text-slate-600 hover:text-slate-900 inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>รีเซ็ตจากตาราง</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleCopySummary}
+                  className="text-xs font-semibold text-blue-800 hover:text-blue-950 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 cursor-pointer"
+                >
+                  {isCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{isCopied ? 'คัดลอกแล้ว' : 'คัดลอกข้อความสรุป'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {topics.map((t) => {
+                const pct = totalCount > 0 ? ((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, '') : '0';
+                return (
+                  <div
+                    key={t.key}
+                    className={`p-3 rounded-xl border flex items-center justify-between gap-3 ${t.bgClass} ${t.borderClass} ${
+                      t.count === 0 ? 'opacity-65' : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="w-3.5 h-3.5 rounded-full shrink-0 shadow-2xs"
+                        style={{ backgroundColor: t.color }}
+                      />
+                      <div className="min-w-0">
+                        <div className={`text-xs sm:text-sm font-bold leading-snug ${t.textClass}`}>
+                          {t.label}
+                        </div>
+                        <div className="text-[11px] text-slate-600 mt-0.5">
+                          {t.count > 0 ? (
+                            <>
+                              จำนวน <strong className="text-red-600 text-xs">{toThaiDigits(t.count)}</strong> ครั้ง ({pct}%)
+                            </>
+                          ) : (
+                            <span>จำนวน - ครั้ง (ไม่แสดงในแผนภูมิ)</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Quick manual adjustment */}
+                    <div className="flex items-center gap-1 shrink-0 bg-white/90 border border-slate-300 rounded-lg p-0.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setManualOverrides((prev) => ({ ...prev, [t.key]: Math.max(0, t.count - 1) }))
+                        }
+                        className="w-6 h-6 rounded hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center cursor-pointer"
+                        title="ลดจำนวน"
+                      >
+                        -
+                      </button>
+                      <input
+                        type="number"
+                        min={0}
+                        value={t.count}
+                        onChange={(e) => {
+                          const val = Math.max(0, parseInt(e.target.value || '0', 10) || 0);
+                          setManualOverrides((prev) => ({ ...prev, [t.key]: val }));
+                        }}
+                        className="w-11 text-center text-xs font-bold text-slate-900 bg-transparent focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setManualOverrides((prev) => ({ ...prev, [t.key]: t.count + 1 }))
+                        }
+                        className="w-6 h-6 rounded hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center cursor-pointer"
+                        title="เพิ่มจำนวน"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* View Mode Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200">
+            <div className="inline-flex rounded-lg bg-slate-100 p-1 border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setChartType('both')}
+                className={`px-3 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                  chartType === 'both' ? 'bg-blue-800 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                แสดงทั้ง 2 แบบ
+              </button>
+              <button
+                type="button"
+                onClick={() => setChartType('pie')}
+                className={`px-3 py-1 rounded-md text-xs font-bold inline-flex items-center gap-1 transition-all cursor-pointer ${
+                  chartType === 'pie' ? 'bg-blue-800 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <PieChart className="w-3.5 h-3.5" />
+                <span>แผนภูมิวงกลม</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setChartType('bar')}
+                className={`px-3 py-1 rounded-md text-xs font-bold inline-flex items-center gap-1 transition-all cursor-pointer ${
+                  chartType === 'bar' ? 'bg-blue-800 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>แผนภูมิภาพ/แท่ง</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => handleDownloadPNG(chartType)}
+              disabled={activeTopics.length === 0}
+              className="px-4 py-1.5 bg-indigo-700 hover:bg-indigo-800 disabled:opacity-40 text-white text-xs font-bold rounded-lg shadow-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>
+                {chartType === 'both'
+                  ? 'ดาวน์โหลดภาพแผนภูมิ (PNG)'
+                  : chartType === 'pie'
+                  ? 'ดาวน์โหลดแผนภูมิวงกลม (PNG)'
+                  : 'ดาวน์โหลดแผนภูมิแท่ง (PNG)'}
+              </span>
+            </button>
+          </div>
+
+          {/* Charts Area */}
+          {activeTopics.length === 0 ? (
+            <div className="p-10 text-center bg-slate-50 border border-dashed border-slate-300 rounded-xl text-slate-500 text-sm">
+              ไม่พบข้อมูลในทั้ง 4 หัวข้อ (สามารถปรับช่วงวันที่ หรือกดปุ่ม + เพื่อกรอกจำนวนทดลองสร้างแผนภูมิได้)
+            </div>
+          ) : (
+            <div
+              className={`grid gap-5 ${
+                chartType === 'both' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
+              }`}
+            >
+              {/* Pie Chart */}
+              {(chartType === 'both' || chartType === 'pie') && (
+                <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 flex flex-col items-center">
+                  <h4 className="text-sm font-bold text-slate-800 mb-3 flex items-center gap-1.5">
+                    <PieChart className="w-4 h-4 text-blue-700" />
+                    <span>แผนภูมิวงกลม (สัดส่วนภารกิจ)</span>
+                  </h4>
+
+                  <svg viewBox="0 0 300 300" className="w-60 h-60 sm:w-64 sm:h-64 drop-shadow-xs">
+                    {pieSlices.map((slice) =>
+                      slice.fullCircle ? (
+                        <g key={slice.topic.key}>
+                          <circle cx="150" cy="150" r="115" fill={slice.topic.color} />
+                          <text
+                            x="150"
+                            y="150"
+                            textAnchor="middle"
+                            dominantBaseline="middle"
+                            fill="#FFFFFF"
+                            fontSize="18"
+                            fontWeight="bold"
+                          >
+                            100%
+                          </text>
+                        </g>
+                      ) : (
+                        <g key={slice.topic.key}>
+                          <path d={slice.path} fill={slice.topic.color} stroke="#FFFFFF" strokeWidth="2.5" />
+                          {slice.pct >= 5 && (
+                            <text
+                              x={slice.labelX}
+                              y={slice.labelY}
+                              textAnchor="middle"
+                              dominantBaseline="middle"
+                              fill="#FFFFFF"
+                              fontSize="14"
+                              fontWeight="bold"
+                            >
+                              {slice.pct}%
+                            </text>
+                          )}
+                        </g>
+                      )
+                    )}
+                  </svg>
+
+                  {/* Legend (active only) */}
+                  <div className="w-full mt-3 space-y-1.5">
+                    {activeTopics.map((t) => {
+                      const pct = ((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, '');
+                      return (
+                        <div key={t.key} className="flex items-center justify-between text-xs bg-white px-2.5 py-1.5 rounded-lg border border-slate-200">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="w-3 h-3 rounded-sm shrink-0" style={{ backgroundColor: t.color }} />
+                            <span className="text-slate-800 font-medium truncate">{t.label}</span>
+                          </div>
+                          <span className="font-bold text-slate-900 shrink-0 ml-2">
+                            {toThaiDigits(t.count)} ครั้ง ({pct}%)
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Bar Chart */}
+              {(chartType === 'both' || chartType === 'bar') && (
+                <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 flex flex-col">
+                  <h4 className="text-sm font-bold text-slate-800 mb-3 flex items-center justify-center gap-1.5">
+                    <BarChart3 className="w-4 h-4 text-emerald-700" />
+                    <span>แผนภูมิภาพ / แท่ง (จำนวนครั้ง)</span>
+                  </h4>
+
+                  <div className="flex-1 flex flex-col justify-center space-y-4 py-2">
+                    {activeTopics.map((t) => {
+                      const widthPct = Math.max(8, Math.round((t.count / maxCount) * 100));
+                      const sharePct = ((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, '');
+                      return (
+                        <div key={t.key} className="space-y-1">
+                          <div className="flex items-center justify-between text-xs gap-2">
+                            <span className="font-bold text-slate-800 truncate">{t.label}</span>
+                            <span className="font-extrabold text-slate-900 shrink-0">
+                              {toThaiDigits(t.count)} ครั้ง ({sharePct}%)
+                            </span>
+                          </div>
+                          <div className="w-full h-7 bg-slate-200/80 rounded-lg overflow-hidden p-0.5">
+                            <div
+                              style={{ width: `${widthPct}%`, backgroundColor: t.color }}
+                              className="h-full rounded-md transition-all duration-500 flex items-center justify-end pr-2"
+                            >
+                              {widthPct >= 22 && (
+                                <span className="text-[11px] font-bold text-white drop-shadow-xs">
+                                  {toThaiDigits(t.count)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-1.5 text-xs font-bold text-slate-700 hover:text-slate-900 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+          >
+            ปิดหน้าต่าง
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

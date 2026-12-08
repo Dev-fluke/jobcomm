@@ -25,8 +25,10 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Presentation
+  Presentation,
+  PieChart
 } from 'lucide-react';
+import { MissionChartModal } from './MissionChartModal';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -99,6 +101,7 @@ export const DesktopTableView: React.FC<DesktopTableViewProps> = ({
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [isExportingPPT, setIsExportingPPT] = useState(false);
+  const [isChartModalOpen, setIsChartModalOpen] = useState(false);
 
   // Monthly Bulk Delete Modal state
   const [isDeleteMonthModalOpen, setIsDeleteMonthModalOpen] = useState(false);
@@ -254,8 +257,18 @@ export const DesktopTableView: React.FC<DesktopTableViewProps> = ({
           </h2>
         </div>
 
-        {/* Buttons: Monthly Delete and CSV Export */}
+        {/* Buttons: Chart, CSV Export, PPT Export, Monthly Delete */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* Chart Generator Button */}
+          <button
+            onClick={() => setIsChartModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-700 hover:bg-indigo-800 active:bg-indigo-900 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+            title="สร้างแผนภูมิภาพและแผนภูมิวงกลมสรุปสถิติภารกิจ"
+          >
+            <PieChart className="w-4 h-4" />
+            <span>สร้างแผนภูมิ</span>
+          </button>
+
           {/* Export CSV / Excel Button */}
           <button
             onClick={handleExportCSV}
@@ -625,6 +638,15 @@ export const DesktopTableView: React.FC<DesktopTableViewProps> = ({
           </div>
         </div>
       )}
+      {/* Chart Generator Modal (Pie & Bar Charts) */}
+      <MissionChartModal
+        isOpen={isChartModalOpen}
+        onClose={() => setIsChartModalOpen(false)}
+        missions={filtered}
+        dateFrom={startDate}
+        dateTo={endDate}
+        onToast={onToast}
+      />
     </div>
   );
 };
