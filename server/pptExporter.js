@@ -71,6 +71,13 @@ function makeTextRun(text) {
 }
 
 function getMissionGroupKey(mission, pptxRules) {
+  const cat = (mission?.category || '').trim();
+  if (cat === 'สนับสนุน จนท.ควบคุมห้องประชุม') return 'group1';
+  if (cat === 'สนับสนุน จนท.และจัดเครื่องขยายเสียง') return 'group2';
+  if (cat === 'สนับสนุน อาจารย์ผู้บรรยาย' || cat === 'สนับสนุน จนท.เข้ารับการอบรมและฟังบรรยาย') {
+    return 'default';
+  }
+
   const group1Locations = Array.isArray(pptxRules?.group1Locations)
     ? pptxRules.group1Locations
     : ['ห้องประชุม อย.1', 'ห้องประชุม อย.3', 'ห้องประชุม ศยพ.ศปก.ทอ.'];
@@ -117,13 +124,21 @@ function populateSlideXml(slideXmlTemplate, slideMissions, startOrderNum, isFirs
       let prefix = '';
 
       if (!m._fixedRow) {
-        const groupKey = getMissionGroupKey(m, pptxRules);
-        if (groupKey === 'group1') {
-          prefix = `${group1Prefix} `;
-        } else if (groupKey === 'group2') {
-          prefix = `${group2Prefix} `;
+        const cat = (m.category || '').trim();
+        if (
+          cat === 'สนับสนุน อาจารย์ผู้บรรยาย' ||
+          cat === 'สนับสนุน จนท.เข้ารับการอบรมและฟังบรรยาย'
+        ) {
+          prefix = `${cat} `;
         } else {
-          prefix = `${defaultPrefix} `;
+          const groupKey = getMissionGroupKey(m, pptxRules);
+          if (groupKey === 'group1') {
+            prefix = `${group1Prefix} `;
+          } else if (groupKey === 'group2') {
+            prefix = `${group2Prefix} `;
+          } else {
+            prefix = `${defaultPrefix} `;
+          }
         }
       }
 

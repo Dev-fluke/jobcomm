@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import type { Mission } from '../types';
 import { parseAttachments } from '../utils/attachments';
 import {
@@ -28,7 +28,14 @@ import {
   Presentation,
   PieChart
 } from 'lucide-react';
-import { MissionChartModal, calculateRangeStats } from './MissionChartModal';
+import {
+  MissionChartModal,
+  calculateRangeStats,
+  classifyMissionSupport,
+  SUPPORT_TOPIC_OPTIONS,
+  DEFAULT_GROUP1_LOCS,
+  DEFAULT_GROUP2_LOCS
+} from './MissionChartModal';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -102,6 +109,42 @@ export const DesktopTableView: React.FC<DesktopTableViewProps> = ({
   const [endDate, setEndDate] = useState('');
   const [isExportingPPT, setIsExportingPPT] = useState(false);
   const [isChartModalOpen, setIsChartModalOpen] = useState(false);
+  const [group1Locs, setGroup1Locs] = useState<string[]>(DEFAULT_GROUP1_LOCS);
+  const [group2Locs, setGroup2Locs] = useState<string[]>(DEFAULT_GROUP2_LOCS);
+  const [updatingSupportId, setUpdatingSupportId] = useState<number | null>(null);
+
+  useEffect(() => {
+    fetch(`${API_BASE}/pptx/rules`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && data.data) {
+          if (Array.isArray(data.data.group1Locations)) setGroup1Locs(data.data.group1Locations);
+          if (Array.isArray(data.data.group2Locations)) setGroup2Locs(data.data.group2Locations);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSupportTopicChange = async (mission: Mission, newTopic: string) => {
+    try {
+      setUpdatingSupportId(mission.id);
+      const res = await fetch(`${API_BASE}/missions/${mission.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...mission,
+          category: newTopic
+        })
+      });
+      if (!res.ok) throw new Error('ไม่สามารถอัปเดตหัวข้อการสนับสนุนได้');
+      onRefresh?.();
+      onToast?.(`อัปเดตหัวข้อการสนับสนุนเป็น "${newTopic}" เรียบร้อยแล้ว`, 'success');
+    } catch (err: any) {
+      onToast?.(err.message || 'เกิดข้อผิดพลาดในการอัปเดต', 'error');
+    } finally {
+      setUpdatingSupportId(null);
+    }
+  };
 
   // Monthly Bulk Delete Modal state
   const [isDeleteMonthModalOpen, setIsDeleteMonthModalOpen] = useState(false);
@@ -381,6 +424,7 @@ export const DesktopTableView: React.FC<DesktopTableViewProps> = ({
               <tr>
                 <th className="px-3 py-3 w-12 text-center">ลำดับ</th>
                 <th className="px-4 py-3">ชื่อภารกิจ</th>
+                <th className="px-3 py-3">หัวข้อการสนับสนุน</th>
                 <th className="px-3 py-3">วันที่ / เวลา</th>
                 <th className="px-4 py-3">สถานที่</th>
                 <th className="px-4 py-3">รายละเอียด</th>
@@ -396,6 +440,11 @@ export const DesktopTableView: React.FC<DesktopTableViewProps> = ({
                 <td className="px-3 py-3 text-center font-bold text-red-600">1</td>
                 <td className="px-4 py-3 font-bold text-red-700">
                   สนับสนุน จนท.ควบคุมห้องประชุม ศปก.อย.เขตพระราชฐาน พระตำหนักที่ประทับ ๙๐๔ ดอนเมือง
+                </td>
+                <td className="px-3 py-3">
+                  <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-50 text-blue-900 border border-blue-200 whitespace-nowrap">
+                    สนับสนุน จนท.ควบคุมห้องประชุม
+                  </span>
                 </td>
                 <td className="px-3 py-3 text-red-700 whitespace-nowrap">
                   <div className="font-semibold">ทุกวัน</div>
@@ -432,6 +481,11 @@ export const DesktopTableView: React.FC<DesktopTableViewProps> = ({
                 <td className="px-3 py-3 text-center font-bold text-red-600">2</td>
                 <td className="px-4 py-3 font-bold text-red-700">
                   สนับสนุน จนท.จัดเครื่องเสียงเคารพธงชาติ
+                </td>
+                <td className="px-3 py-3">
+                  <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-900 border border-emerald-200 whitespace-nowrap">
+                    สนับสนุน จนท.และจัดเครื่องขยายเสียง
+                  </span>
                 </td>
                 <td className="px-3 py-3 text-red-700 whitespace-nowrap">
                   <div className="font-semibold">ทุกวันราชการ</div>
@@ -478,6 +532,41 @@ export const DesktopTableView: React.FC<DesktopTableViewProps> = ({
                             ด่วน
                           </span>
                         )}
+                      </td>
+                      <td className="px-3 py-3">
+                        {(() => {
+                          const support = classifyMissionSupport(m, group1Locs, group2Locs);
+                          const colorClass =
+                            support.key === 'meeting'
+                              ? 'bg-blue-50 text-blue-900 border-blue-200'
+                              : support.key === 'sound'
+                              ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                              : support.key === 'lecturer'
+                              ? 'bg-amber-50 text-amber-900 border-amber-200'
+                              : support.key === 'training'
+                              ? 'bg-purple-50 text-purple-900 border-purple-200'
+                              : 'bg-slate-50 text-slate-700 border-slate-200';
+                          return (
+                            <select
+                              value={support.label}
+                              disabled={updatingSupportId === m.id}
+                              onChange={(e) => handleSupportTopicChange(m, e.target.value)}
+                              className={`text-xs font-semibold px-2 py-1 rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-500 max-w-[220px] cursor-pointer disabled:opacity-50 ${colorClass}`}
+                              title="คลิกเพื่อเปลี่ยนหัวข้อการสนับสนุน"
+                            >
+                              {SUPPORT_TOPIC_OPTIONS.map((opt) => (
+                                <option key={opt} value={opt} className="bg-white text-slate-900">
+                                  {opt}
+                                </option>
+                              ))}
+                              {support.key === 'other' && (
+                                <option value="สนับสนุน จนท." className="bg-white text-slate-700">
+                                  สนับสนุน จนท.
+                                </option>
+                              )}
+                            </select>
+                          );
+                        })()}
                       </td>
                       <td className="px-3 py-3 text-slate-700 whitespace-nowrap">
                         <div className="font-medium">{formatThaiDateShort(m.start_date)}</div>

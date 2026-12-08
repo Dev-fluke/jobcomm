@@ -122,14 +122,80 @@ interface ChartTopic {
   count: number;
 }
 
-const DEFAULT_GROUP1_LOCS = ['ห้องประชุม อย.1', 'ห้องประชุม อย.3', 'ห้องประชุม ศยพ.ศปก.ทอ.'];
-const DEFAULT_GROUP2_LOCS = [
+export const DEFAULT_GROUP1_LOCS = ['ห้องประชุม อย.1', 'ห้องประชุม อย.3', 'ห้องประชุม ศยพ.ศปก.ทอ.'];
+export const DEFAULT_GROUP2_LOCS = [
   'ห้องประชุม อย.2',
   'โรงเลี้ยง พัน.2 กรม ปพ.อย.',
   'ลานอเนกประสงค์ อาคารรณนภากาศ',
   'ห้องโถง บก.อย.',
   'หอพระไพรีพินาศ'
 ];
+
+export const SUPPORT_TOPIC_OPTIONS = [
+  'สนับสนุน จนท.ควบคุมห้องประชุม',
+  'สนับสนุน จนท.และจัดเครื่องขยายเสียง',
+  'สนับสนุน อาจารย์ผู้บรรยาย',
+  'สนับสนุน จนท.เข้ารับการอบรมและฟังบรรยาย'
+] as const;
+
+export function classifyMissionSupport(
+  m: Mission,
+  group1Locs: string[] = DEFAULT_GROUP1_LOCS,
+  group2Locs: string[] = DEFAULT_GROUP2_LOCS
+): { key: 'meeting' | 'sound' | 'lecturer' | 'training' | 'other'; label: string } {
+  const cat = (m.category || '').trim();
+  if (cat === 'สนับสนุน จนท.ควบคุมห้องประชุม') return { key: 'meeting', label: cat };
+  if (cat === 'สนับสนุน จนท.และจัดเครื่องขยายเสียง') return { key: 'sound', label: cat };
+  if (cat === 'สนับสนุน อาจารย์ผู้บรรยาย') return { key: 'lecturer', label: cat };
+  if (cat === 'สนับสนุน จนท.เข้ารับการอบรมและฟังบรรยาย') return { key: 'training', label: cat };
+
+  const title = (m.title || '').trim();
+  const desc = (m.description || '').trim();
+  const loc = (m.location || '').trim();
+  const combined = `${title} ${desc} ${cat}`;
+
+  const matchesLoc = (locStr: string, list: string[]) => {
+    const norm = locStr.replace(/\s+/g, '');
+    return list.some((l) => {
+      const t = (l || '').trim();
+      if (!t) return false;
+      return locStr.includes(t) || norm.includes(t.replace(/\s+/g, ''));
+    });
+  };
+
+  if (
+    (combined.includes('อาจารย์ผู้บรรยาย') ||
+      combined.includes('ผู้บรรยาย') ||
+      combined.includes('วิทยากร')) &&
+    !combined.includes('ฟังบรรยาย') &&
+    !combined.includes('เข้ารับการอบรม')
+  ) {
+    return { key: 'lecturer', label: 'สนับสนุน อาจารย์ผู้บรรยาย' };
+  }
+
+  if (
+    combined.includes('เข้ารับการอบรม') ||
+    combined.includes('ฟังบรรยาย') ||
+    combined.includes('อบรม') ||
+    combined.includes('สัมมนา')
+  ) {
+    return { key: 'training', label: 'สนับสนุน จนท.เข้ารับการอบรมและฟังบรรยาย' };
+  }
+
+  if (matchesLoc(loc, group1Locs) || combined.includes('ควบคุมห้องประชุม')) {
+    return { key: 'meeting', label: 'สนับสนุน จนท.ควบคุมห้องประชุม' };
+  }
+
+  if (
+    matchesLoc(loc, group2Locs) ||
+    combined.includes('เครื่องขยายเสียง') ||
+    combined.includes('เครื่องเสียง')
+  ) {
+    return { key: 'sound', label: 'สนับสนุน จนท.และจัดเครื่องขยายเสียง' };
+  }
+
+  return { key: 'other', label: 'สนับสนุน จนท.' };
+}
 
 export const MissionChartModal: React.FC<MissionChartModalProps> = ({
   isOpen,
@@ -171,7 +237,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
       .catch(() => {});
   }, [isOpen]);
 
-  // Auto-count missions into the 4 topics
+  // Auto-count missions into the 4 topics (using shared classifier so Table & Chart always match)
   const autoCounts = useMemo(() => {
     const counts = {
       meeting: 0,
@@ -180,59 +246,10 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
       training: 0
     };
 
-    const matchesLoc = (locStr: string, list: string[]) => {
-      const norm = locStr.replace(/\s+/g, '');
-      return list.some((l) => {
-        const t = (l || '').trim();
-        if (!t) return false;
-        return locStr.includes(t) || norm.includes(t.replace(/\s+/g, ''));
-      });
-    };
-
     for (const m of missions) {
-      const title = (m.title || '').trim();
-      const desc = (m.description || '').trim();
-      const cat = (m.category || '').trim();
-      const loc = (m.location || '').trim();
-      const combined = `${title} ${desc} ${cat}`;
-
-      // 1. สนับสนุน อาจารย์ผู้บรรยาย
-      if (
-        (combined.includes('อาจารย์ผู้บรรยาย') ||
-          combined.includes('ผู้บรรยาย') ||
-          combined.includes('วิทยากร')) &&
-        !combined.includes('ฟังบรรยาย') &&
-        !combined.includes('เข้ารับการอบรม')
-      ) {
-        counts.lecturer += 1;
-        continue;
-      }
-
-      // 2. สนับสนุน จนท.เข้ารับการอบรมและฟังบรรยาย
-      if (
-        combined.includes('เข้ารับการอบรม') ||
-        combined.includes('ฟังบรรยาย') ||
-        combined.includes('อบรม') ||
-        combined.includes('สัมมนา')
-      ) {
-        counts.training += 1;
-        continue;
-      }
-
-      // 3. สนับสนุน จนท.ควบคุมห้องประชุม
-      if (matchesLoc(loc, group1Locs) || combined.includes('ควบคุมห้องประชุม')) {
-        counts.meeting += 1;
-        continue;
-      }
-
-      // 4. สนับสนุน จนท.และจัดเครื่องขยายเสียง
-      if (
-        matchesLoc(loc, group2Locs) ||
-        combined.includes('เครื่องขยายเสียง') ||
-        combined.includes('เครื่องเสียง')
-      ) {
-        counts.sound += 1;
-        continue;
+      const { key } = classifyMissionSupport(m, group1Locs, group2Locs);
+      if (key !== 'other') {
+        counts[key] += 1;
       }
     }
 
