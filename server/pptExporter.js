@@ -120,7 +120,7 @@ function populateSlideXml(slideXmlTemplate, slideMissions, startOrderNum, isFirs
     const m = slideMissions[i];
 
     if (m) {
-      const orderStr = toThaiDigits(startOrderNum + i);
+      const orderStr = toThaiDigits(m._orderNum ?? (startOrderNum + i));
       let prefix = '';
 
       if (!m._fixedRow) {
@@ -344,7 +344,9 @@ export async function generatePptxReport(missions = [], pptxRules = null, option
       }
     }
 
-    missions = order.flatMap((key) => buckets[key] || []);
+    missions = order.flatMap((key) =>
+      (buckets[key] || []).map((m, idx) => ({ ...m, _orderNum: idx + 1 }))
+    );
   } else {
     missions = [fixedMission1, fixedMission2, ...missions];
   }

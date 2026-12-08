@@ -400,13 +400,33 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
 
     const FONT_FAMILY = '"TH SarabunPSK", "TH Sarabun New", "Sarabun", sans-serif';
     const scale = 2;
-    const width = mode === 'both' ? 1200 : 800;
+    const isSidePieLegend = mode === 'pie';
+    const width = mode === 'both' ? 1200 : isSidePieLegend ? 1160 : 800;
+    const headerHeight = isSidePieLegend ? 132 : 128;
+
+    // Layout calculations (side-by-side legend for pie mode; bottom legend for both/bar)
+    const pieRadius = isSidePieLegend ? 156 : 135;
+    const sideItemHeight = activeTopics.length >= 4 ? 96 : 104;
+    const sideBoxPadY = 20;
+    const sideLegendBoxHeight = sideBoxPadY * 2 + activeTopics.length * sideItemHeight;
+    const sideContentTop = 196;
+    const sideContentHeight = Math.max(pieRadius * 2 + 24, sideLegendBoxHeight);
+    const sideCenterY = sideContentTop + sideContentHeight / 2;
+
     const cols = mode === 'both' ? 2 : 1;
     const legendRows = Math.ceil(activeTopics.length / cols);
     const legendRowHeight = 38;
-    const legendBoxHeight = 28 + legendRows * legendRowHeight + 16;
-    const legendY = mode === 'both' ? 505 : 475;
-    const height = legendY + legendBoxHeight + 28;
+    const legendBoxHeight = isSidePieLegend
+      ? sideLegendBoxHeight
+      : 28 + legendRows * legendRowHeight + 16;
+    const legendY = isSidePieLegend
+      ? sideCenterY - sideLegendBoxHeight / 2
+      : mode === 'both'
+      ? 505
+      : 475;
+    const height = isSidePieLegend
+      ? sideContentTop + sideContentHeight + 32
+      : legendY + legendBoxHeight + 28;
 
     const canvas = document.createElement('canvas');
     canvas.width = width * scale;
@@ -422,29 +442,29 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
 
     // Top Header Banner (taller to showcase prominent total badge)
     ctx.fillStyle = '#1E3A8A';
-    ctx.fillRect(0, 0, width, 128);
+    ctx.fillRect(0, 0, width, headerHeight);
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `bold 34px ${FONT_FAMILY}`;
+    ctx.font = `bold ${isSidePieLegend ? 36 : 34}px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
-    ctx.fillText('ผลการปฏิบัติงาน ผสส.อย. (ด้านการสนับสนุน)', width / 2, 38);
+    ctx.fillText('ผลการปฏิบัติงาน ผสส.อย. (ด้านการสนับสนุน)', width / 2, isSidePieLegend ? 40 : 38);
 
     ctx.fillStyle = '#DBEAFE';
-    ctx.font = `bold 22px ${FONT_FAMILY}`;
-    ctx.fillText(dateRangeSubtitle, width / 2, 68);
+    ctx.font = `bold ${isSidePieLegend ? 24 : 22}px ${FONT_FAMILY}`;
+    ctx.fillText(dateRangeSubtitle, width / 2, isSidePieLegend ? 70 : 68);
 
     // Prominent Total Pill Badge: "รวมทั้งหมด XX ครั้ง"
     const totalBadgeText = `รวมทั้งหมด ${toThaiDigits(totalCount)} ครั้ง`;
-    ctx.font = `bold 30px ${FONT_FAMILY}`;
+    ctx.font = `bold ${isSidePieLegend ? 32 : 30}px ${FONT_FAMILY}`;
     const textMetrics = ctx.measureText(totalBadgeText);
-    const pillW = Math.max(240, textMetrics.width + 52);
-    const pillH = 38;
+    const pillW = Math.max(250, textMetrics.width + 56);
+    const pillH = isSidePieLegend ? 40 : 38;
     const pillX = (width - pillW) / 2;
-    const pillY = 80;
+    const pillY = isSidePieLegend ? 82 : 80;
 
     ctx.fillStyle = '#FACC15';
     ctx.beginPath();
-    ctx.roundRect(pillX, pillY, pillW, pillH, 19);
+    ctx.roundRect(pillX, pillY, pillW, pillH, pillH / 2);
     ctx.fill();
 
     ctx.fillStyle = '#0F172A';
@@ -453,11 +473,19 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
     ctx.fillText(totalBadgeText, width / 2, pillY + pillH / 2 + 1);
     ctx.textBaseline = 'alphabetic';
 
-    const drawPie = (centerX: number, centerY: number, radius: number) => {
+    const drawPie = (
+      centerX: number,
+      centerY: number,
+      radius: number,
+      titleX: number = centerX,
+      titleY: number = 162,
+      titleFontSize: number = 26,
+      pctFontSize: number = 22
+    ) => {
       ctx.fillStyle = '#1E293B';
-      ctx.font = `bold 26px ${FONT_FAMILY}`;
+      ctx.font = `bold ${titleFontSize}px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
-      ctx.fillText('แผนภูมิวงกลม (สัดส่วนภารกิจ)', centerX, 162);
+      ctx.fillText('แผนภูมิวงกลม (สัดส่วนภารกิจ)', titleX, titleY);
 
       let startAngle = -Math.PI / 2;
       activeTopics.forEach((t) => {
@@ -477,12 +505,13 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
 
         // Percentage inside slice
         if (fraction >= 0.05) {
+          const isFull = activeTopics.length === 1;
           const midAngle = startAngle + sliceAngle / 2;
-          const tx = centerX + radius * 0.62 * Math.cos(midAngle);
-          const ty = centerY + radius * 0.62 * Math.sin(midAngle);
+          const tx = isFull ? centerX : centerX + radius * 0.62 * Math.cos(midAngle);
+          const ty = isFull ? centerY : centerY + radius * 0.62 * Math.sin(midAngle);
           const pct = toThaiDigits((fraction * 100).toFixed(1).replace(/\.0$/, ''));
           ctx.fillStyle = '#FFFFFF';
-          ctx.font = `bold 22px ${FONT_FAMILY}`;
+          ctx.font = `bold ${pctFontSize}px ${FONT_FAMILY}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(`${pct}%`, tx, ty);
@@ -556,38 +585,103 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
     if (mode === 'both') {
       drawPie(275, 325, 135);
       drawBar(560, 175, 600, 315);
-    } else if (mode === 'pie') {
-      drawPie(width / 2, 315, 135);
+    } else if (isSidePieLegend) {
+      drawPie(230, sideCenterY, pieRadius, width / 2, 172, 28, 26);
     } else {
       drawBar(60, 175, width - 120, 295);
     }
 
-    // Bottom Legend Box (dynamically sized, never overflows!)
-    ctx.fillStyle = '#F8FAFC';
-    ctx.strokeStyle = '#CBD5E1';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.roundRect(36, legendY, width - 72, legendBoxHeight, 12);
-    ctx.fill();
-    ctx.stroke();
-
-    activeTopics.forEach((t, idx) => {
-      const col = idx % cols;
-      const row = Math.floor(idx / cols);
-      const lx = 58 + col * ((width - 116) / cols);
-      const ly = legendY + 42 + row * legendRowHeight;
-      const pct = toThaiDigits(((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, ''));
-
-      ctx.fillStyle = t.color;
+    if (isSidePieLegend) {
+      // Side Legend Box (right of the pie chart, enlarged & crisp typography)
+      const legendX = 420;
+      const legendW = width - legendX - 36;
+      ctx.fillStyle = '#F8FAFC';
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(lx, ly - 15, 18, 18, 4);
+      ctx.roundRect(legendX, legendY, legendW, legendBoxHeight, 16);
       ctx.fill();
+      ctx.stroke();
 
-      ctx.fillStyle = '#0F172A';
-      ctx.font = `bold 23px ${FONT_FAMILY}`;
-      ctx.textAlign = 'left';
-      ctx.fillText(`${t.label} : จำนวน ${toThaiDigits(t.count)} ครั้ง (${pct}%)`, lx + 28, ly);
-    });
+      const fitFont = (text: string, maxPx: number, minPx: number, maxW: number) => {
+        let size = maxPx;
+        ctx.font = `bold ${size}px ${FONT_FAMILY}`;
+        while (size > minPx && ctx.measureText(text).width > maxW) {
+          size -= 1;
+          ctx.font = `bold ${size}px ${FONT_FAMILY}`;
+        }
+        return size;
+      };
+
+      const swatchSize = 28;
+      const swatchX = legendX + 26;
+      const textX = swatchX + swatchSize + 20;
+      const maxTextW = legendX + legendW - textX - 24;
+
+      activeTopics.forEach((t, idx) => {
+        const rowTop = legendY + sideBoxPadY + idx * sideItemHeight;
+        const rowCenterY = rowTop + sideItemHeight / 2;
+        const pct = toThaiDigits(((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, ''));
+
+        if (idx > 0) {
+          ctx.strokeStyle = '#E2E8F0';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(legendX + 24, rowTop);
+          ctx.lineTo(legendX + legendW - 24, rowTop);
+          ctx.stroke();
+        }
+
+        // Color swatch
+        ctx.fillStyle = t.color;
+        ctx.beginPath();
+        ctx.roundRect(swatchX, rowCenterY - swatchSize / 2, swatchSize, swatchSize, 7);
+        ctx.fill();
+
+        // Line 1: Topic label
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        const labelSize = fitFont(t.label, 34, 22, maxTextW);
+        ctx.font = `bold ${labelSize}px ${FONT_FAMILY}`;
+        ctx.fillStyle = '#0F172A';
+        ctx.fillText(t.label, textX, rowCenterY - 21);
+
+        // Line 2: Count & percentage
+        const countText = `จำนวน ${toThaiDigits(t.count)} ครั้ง (${pct}%)`;
+        const countSize = fitFont(countText, 30, 22, maxTextW);
+        ctx.font = `bold ${countSize}px ${FONT_FAMILY}`;
+        ctx.fillStyle = '#1E3A8A';
+        ctx.fillText(countText, textX, rowCenterY + 23);
+      });
+      ctx.textBaseline = 'alphabetic';
+    } else {
+      // Bottom Legend Box (dynamically sized, never overflows!)
+      ctx.fillStyle = '#F8FAFC';
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(36, legendY, width - 72, legendBoxHeight, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      activeTopics.forEach((t, idx) => {
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        const lx = 58 + col * ((width - 116) / cols);
+        const ly = legendY + 42 + row * legendRowHeight;
+        const pct = toThaiDigits(((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, ''));
+
+        ctx.fillStyle = t.color;
+        ctx.beginPath();
+        ctx.roundRect(lx, ly - 15, 18, 18, 4);
+        ctx.fill();
+
+        ctx.fillStyle = '#0F172A';
+        ctx.font = `bold 23px ${FONT_FAMILY}`;
+        ctx.textAlign = 'left';
+        ctx.fillText(`${t.label} : จำนวน ${toThaiDigits(t.count)} ครั้ง (${pct}%)`, lx + 28, ly);
+      });
+    }
 
     const link = document.createElement('a');
     link.download = `JobComm_Chart_${mode}_${Date.now()}.png`;
@@ -802,66 +896,98 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
             >
               {/* Pie Chart */}
               {(chartType === 'both' || chartType === 'pie') && (
-                <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 flex flex-col items-center">
-                  <h4 className="text-sm font-bold text-slate-800 mb-3 flex items-center gap-1.5">
+                <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col items-center">
+                  <h4 className="text-sm sm:text-base font-bold text-slate-800 mb-3 flex items-center gap-1.5">
                     <PieChart className="w-4 h-4 text-blue-700" />
                     <span>แผนภูมิวงกลม (สัดส่วนภารกิจ)</span>
                   </h4>
 
-                  <svg viewBox="0 0 300 300" className="w-60 h-60 sm:w-64 sm:h-64 drop-shadow-xs">
-                    {pieSlices.map((slice) =>
-                      slice.fullCircle ? (
-                        <g key={slice.topic.key}>
-                          <circle cx="150" cy="150" r="115" fill={slice.topic.color} />
-                          <text
-                            x="150"
-                            y="150"
-                            textAnchor="middle"
-                            dominantBaseline="middle"
-                            fill="#FFFFFF"
-                            fontSize="18"
-                            fontWeight="bold"
-                          >
-                            ๑๐๐%
-                          </text>
-                        </g>
-                      ) : (
-                        <g key={slice.topic.key}>
-                          <path d={slice.path} fill={slice.topic.color} stroke="#FFFFFF" strokeWidth="2.5" />
-                          {slice.pct >= 5 && (
+                  <div
+                    className={`w-full flex items-center justify-center ${
+                      chartType === 'pie' ? 'flex-col md:flex-row gap-6' : 'flex-col gap-3'
+                    }`}
+                  >
+                    <svg
+                      viewBox="0 0 300 300"
+                      className={`drop-shadow-xs shrink-0 ${
+                        chartType === 'pie' ? 'w-64 h-64 sm:w-72 sm:h-72' : 'w-60 h-60 sm:w-64 sm:h-64'
+                      }`}
+                    >
+                      {pieSlices.map((slice) =>
+                        slice.fullCircle ? (
+                          <g key={slice.topic.key}>
+                            <circle cx="150" cy="150" r="115" fill={slice.topic.color} />
                             <text
-                              x={slice.labelX}
-                              y={slice.labelY}
+                              x="150"
+                              y="150"
                               textAnchor="middle"
                               dominantBaseline="middle"
                               fill="#FFFFFF"
-                              fontSize="14"
+                              fontSize={chartType === 'pie' ? '20' : '18'}
                               fontWeight="bold"
                             >
-                              {toThaiDigits(slice.pct)}%
+                              ๑๐๐%
                             </text>
-                          )}
-                        </g>
-                      )
-                    )}
-                  </svg>
+                          </g>
+                        ) : (
+                          <g key={slice.topic.key}>
+                            <path d={slice.path} fill={slice.topic.color} stroke="#FFFFFF" strokeWidth="2.5" />
+                            {slice.pct >= 5 && (
+                              <text
+                                x={slice.labelX}
+                                y={slice.labelY}
+                                textAnchor="middle"
+                                dominantBaseline="middle"
+                                fill="#FFFFFF"
+                                fontSize={chartType === 'pie' ? '16' : '14'}
+                                fontWeight="bold"
+                              >
+                                {toThaiDigits(slice.pct)}%
+                              </text>
+                            )}
+                          </g>
+                        )
+                      )}
+                    </svg>
 
-                  {/* Legend (active only) */}
-                  <div className="w-full mt-3 space-y-1.5">
-                    {activeTopics.map((t) => {
-                      const pct = ((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, '');
-                      return (
-                        <div key={t.key} className="flex items-center justify-between text-xs bg-white px-2.5 py-1.5 rounded-lg border border-slate-200">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="w-3 h-3 rounded-sm shrink-0" style={{ backgroundColor: t.color }} />
-                            <span className="text-slate-800 font-medium truncate">{t.label}</span>
+                    {/* Legend (active only) */}
+                    <div
+                      className={
+                        chartType === 'pie'
+                          ? 'flex-1 w-full bg-white rounded-xl border border-slate-200 divide-y divide-slate-200 shadow-2xs overflow-hidden'
+                          : 'w-full space-y-1.5'
+                      }
+                    >
+                      {activeTopics.map((t) => {
+                        const pct = ((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, '');
+                        return chartType === 'pie' ? (
+                          <div key={t.key} className="flex items-center gap-3.5 px-4 py-3.5">
+                            <span
+                              className="w-5 h-5 rounded-md shrink-0 shadow-2xs"
+                              style={{ backgroundColor: t.color }}
+                            />
+                            <div className="min-w-0">
+                              <div className="text-base sm:text-lg font-bold text-slate-900 leading-snug">
+                                {t.label}
+                              </div>
+                              <div className="text-sm sm:text-base font-bold text-blue-900 mt-0.5">
+                                จำนวน {toThaiDigits(t.count)} ครั้ง ({toThaiDigits(pct)}%)
+                              </div>
+                            </div>
                           </div>
-                          <span className="font-bold text-slate-900 shrink-0 ml-2">
-                            {toThaiDigits(t.count)} ครั้ง ({toThaiDigits(pct)}%)
-                          </span>
-                        </div>
-                      );
-                    })}
+                        ) : (
+                          <div key={t.key} className="flex items-center justify-between text-xs bg-white px-2.5 py-1.5 rounded-lg border border-slate-200">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="w-3 h-3 rounded-sm shrink-0" style={{ backgroundColor: t.color }} />
+                              <span className="text-slate-800 font-medium truncate">{t.label}</span>
+                            </div>
+                            <span className="font-bold text-slate-900 shrink-0 ml-2">
+                              {toThaiDigits(t.count)} ครั้ง ({toThaiDigits(pct)}%)
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               )}
