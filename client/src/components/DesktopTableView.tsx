@@ -431,7 +431,7 @@ export const DesktopTableView: React.FC<DesktopTableViewProps> = ({
                   <div className="text-xs text-red-600">07:30 น.</div>
                 </td>
                 <td className="px-4 py-3 text-red-700 font-medium">บก.อย.</td>
-                <td className="px-4 py-3 text-red-600 font-bold">ทำทุกวัน</td>
+                <td className="px-4 py-3 text-red-600 font-bold">เฉพาะวันปฏิบัติราชการ</td>
                 <td className="px-3 py-3 text-red-700">จนท.สื่อสาร</td>
                 <td className="px-3 py-3 text-center">
                   <span className="text-red-400 text-xs">-</span>

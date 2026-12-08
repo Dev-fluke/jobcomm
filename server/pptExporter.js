@@ -181,7 +181,65 @@ function populateSlideXml(slideXmlTemplate, slideMissions, startOrderNum, isFirs
   return slideXml;
 }
 
-function calculateRangeDays(startDate, endDate, missions = []) {
+// Thai Official Public Holidays (วันหยุดราชการของไทย)
+const THAI_FIXED_HOLIDAYS_MM_DD = new Set([
+  '01-01', // วันขึ้นปีใหม่
+  '04-06', // วันจักรี
+  '04-13', // วันสงกรานต์
+  '04-14', // วันสงกรานต์
+  '04-15', // วันสงกรานต์
+  '05-04', // วันฉัตรมงคล
+  '06-03', // วันเฉลิมพระชนมพรรษา สมเด็จพระนางเจ้าฯ พระบรมราชินี
+  '07-28', // วันเฉลิมพระชนมพรรษา ร.๑๐
+  '08-12', // วันแม่แห่งชาติ
+  '10-13', // วันนวมินทรมหาราช
+  '10-23', // วันปิยมหาราช
+  '12-05', // วันพ่อแห่งชาติ / วันชาติ
+  '12-10', // วันรัฐธรรมนูญ
+  '12-31'  // วันสิ้นปี
+]);
+
+const THAI_SPECIAL_AND_LUNAR_HOLIDAYS = new Set([
+  // 2025 (พ.ศ. 2568)
+  '2025-02-12', '2025-04-07', '2025-05-05', '2025-05-09', '2025-05-12', '2025-07-10', '2025-07-11',
+  // 2026 (พ.ศ. 2569)
+  '2026-01-02', '2026-03-03', '2026-05-11', '2026-06-01', '2026-07-29', '2026-07-30', '2026-12-07',
+  // 2027 (พ.ศ. 2570)
+  '2027-02-22', '2027-05-20', '2027-07-19', '2027-07-20', '2027-10-25', '2027-12-06'
+]);
+
+function isThaiGovernmentWorkingDay(dateObj) {
+  const dow = dateObj.getDay();
+  // Exclude Saturday (6) and Sunday (0)
+  if (dow === 0 || dow === 6) return false;
+
+  const yyyy = dateObj.getFullYear();
+  const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const dd = String(dateObj.getDate()).padStart(2, '0');
+  const iso = `${yyyy}-${mm}-${dd}`;
+  const mmdd = `${mm}-${dd}`;
+
+  if (THAI_FIXED_HOLIDAYS_MM_DD.has(mmdd) || THAI_SPECIAL_AND_LUNAR_HOLIDAYS.has(iso)) {
+    return false;
+  }
+
+  // If Monday, check if Saturday or Sunday was a fixed holiday (automatic substitute holiday)
+  if (dow === 1) {
+    const sun = new Date(dateObj);
+    sun.setDate(sun.getDate() - 1);
+    const sat = new Date(dateObj);
+    sat.setDate(sat.getDate() - 2);
+    const sunMmDd = `${String(sun.getMonth() + 1).padStart(2, '0')}-${String(sun.getDate()).padStart(2, '0')}`;
+    const satMmDd = `${String(sat.getMonth() + 1).padStart(2, '0')}-${String(sat.getDate()).padStart(2, '0')}`;
+    if (THAI_FIXED_HOLIDAYS_MM_DD.has(sunMmDd) || THAI_FIXED_HOLIDAYS_MM_DD.has(satMmDd)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function calculateRangeStats(startDate, endDate, missions = []) {
   let sStr = (startDate || '').trim();
   let eStr = (endDate || '').trim();
 
@@ -200,13 +258,25 @@ function calculateRangeDays(startDate, endDate, missions = []) {
     sStr = eStr;
   }
 
-  if (!sStr || !eStr) return null;
+  if (!sStr || !eStr) return { totalDays: null, workingDays: null };
   const s = new Date(sStr + 'T00:00:00');
   const e = new Date(eStr + 'T00:00:00');
-  if (isNaN(s.getTime()) || isNaN(e.getTime())) return null;
+  if (isNaN(s.getTime()) || isNaN(e.getTime()) || e < s) {
+    return { totalDays: null, workingDays: null };
+  }
 
-  const diffDays = Math.round((e.getTime() - s.getTime()) / 86400000) + 1;
-  return diffDays >= 1 ? diffDays : 1;
+  let totalDays = 0;
+  let workingDays = 0;
+  const cursor = new Date(s);
+  while (cursor <= e) {
+    totalDays += 1;
+    if (isThaiGovernmentWorkingDay(cursor)) {
+      workingDays += 1;
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  return { totalDays, workingDays };
 }
 
 /**
@@ -217,25 +287,26 @@ function calculateRangeDays(startDate, endDate, missions = []) {
  * @returns {Promise<Buffer>}
  */
 export async function generatePptxReport(missions = [], pptxRules = null, options = {}) {
-  const totalDays = calculateRangeDays(options?.startDate, options?.endDate, missions);
-  const daysRemark = totalDays ? `รวม ${toThaiDigits(totalDays)} วัน` : '';
+  const { totalDays, workingDays } = calculateRangeStats(options?.startDate, options?.endDate, missions);
+  const allDaysRemark = totalDays !== null ? `รวม ${toThaiDigits(totalDays)} วัน` : '';
+  const workingDaysRemark = workingDays !== null ? `รวม ${toThaiDigits(workingDays)} วัน` : '';
 
-  // Fixed mission for Group 1 (สนับสนุน จนท.ควบคุมห้องประชุม)
+  // Fixed mission for Group 1 (สนับสนุน จนท.ควบคุมห้องประชุม — ทำทุกวัน)
   const fixedMission1 = {
     _fixedRow: true,
     title: 'สนับสนุน จนท.ควบคุมห้องประชุม ศปก.อย.เขตพระราชฐาน พระตำหนักที่ประทับ ๙๐๔ ดอนเมือง',
     start_date: 'FIXED1',
     dateTextOverride: 'ทุกวัน เวลา ๐๗๐๐',
-    remarkOverride: daysRemark
+    remarkOverride: allDaysRemark
   };
 
-  // Fixed mission for Group 2 (สนับสนุน จนท.และจัดเครื่องขยายเสียง)
+  // Fixed mission for Group 2 (สนับสนุน จนท.และจัดเครื่องขยายเสียง — เฉพาะวันปฏิบัติราชการของไทย)
   const fixedMission2 = {
     _fixedRow: true,
     title: 'สนับสนุน จนท.จัดเครื่องเสียงเคารพธงชาติ',
     start_date: 'FIXED2',
     dateTextOverride: 'ทุกวันราชการ เวลา ๐๗๓๐',
-    remarkOverride: daysRemark
+    remarkOverride: workingDaysRemark
   };
 
   if (pptxRules?.sortByGroup !== false) {
