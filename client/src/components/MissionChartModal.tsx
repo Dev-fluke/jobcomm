@@ -18,6 +18,90 @@ function toThaiDigits(val: number | string): string {
   return String(val).replace(/[0-9]/g, (d) => THAI_DIGITS[Number(d)] || d);
 }
 
+// Thai Official Public Holidays (วันหยุดราชการของไทย)
+const THAI_FIXED_HOLIDAYS_MM_DD = new Set([
+  '01-01', '04-06', '04-13', '04-14', '04-15', '05-04',
+  '06-03', '07-28', '08-12', '10-13', '10-23', '12-05', '12-10', '12-31'
+]);
+
+const THAI_SPECIAL_AND_LUNAR_HOLIDAYS = new Set([
+  // 2025 (พ.ศ. 2568)
+  '2025-02-12', '2025-04-07', '2025-05-05', '2025-05-09', '2025-05-12', '2025-07-10', '2025-07-11',
+  // 2026 (พ.ศ. 2569)
+  '2026-01-02', '2026-03-03', '2026-05-11', '2026-06-01', '2026-07-29', '2026-07-30', '2026-12-07',
+  // 2027 (พ.ศ. 2570)
+  '2027-02-22', '2027-05-20', '2027-07-19', '2027-07-20', '2027-10-25', '2027-12-06'
+]);
+
+function isThaiGovernmentWorkingDay(dateObj: Date): boolean {
+  const dow = dateObj.getDay();
+  if (dow === 0 || dow === 6) return false;
+
+  const yyyy = dateObj.getFullYear();
+  const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const dd = String(dateObj.getDate()).padStart(2, '0');
+  const iso = `${yyyy}-${mm}-${dd}`;
+  const mmdd = `${mm}-${dd}`;
+
+  if (THAI_FIXED_HOLIDAYS_MM_DD.has(mmdd) || THAI_SPECIAL_AND_LUNAR_HOLIDAYS.has(iso)) {
+    return false;
+  }
+
+  if (dow === 1) {
+    const sun = new Date(dateObj);
+    sun.setDate(sun.getDate() - 1);
+    const sat = new Date(dateObj);
+    sat.setDate(sat.getDate() - 2);
+    const sunMmDd = `${String(sun.getMonth() + 1).padStart(2, '0')}-${String(sun.getDate()).padStart(2, '0')}`;
+    const satMmDd = `${String(sat.getMonth() + 1).padStart(2, '0')}-${String(sat.getDate()).padStart(2, '0')}`;
+    if (THAI_FIXED_HOLIDAYS_MM_DD.has(sunMmDd) || THAI_FIXED_HOLIDAYS_MM_DD.has(satMmDd)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function calculateRangeStats(startDate?: string, endDate?: string, missions: Mission[] = []) {
+  let sStr = (startDate || '').trim();
+  let eStr = (endDate || '').trim();
+
+  if (!sStr && !eStr && missions.length > 0) {
+    const validDates = missions
+      .flatMap((m) => [m.start_date, m.end_date || m.start_date])
+      .filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort();
+    if (validDates.length > 0) {
+      sStr = validDates[0];
+      eStr = validDates[validDates.length - 1];
+    }
+  } else if (sStr && !eStr) {
+    eStr = sStr;
+  } else if (!sStr && eStr) {
+    sStr = eStr;
+  }
+
+  if (!sStr || !eStr) return { totalDays: 0, workingDays: 0 };
+  const s = new Date(sStr + 'T00:00:00');
+  const e = new Date(eStr + 'T00:00:00');
+  if (isNaN(s.getTime()) || isNaN(e.getTime()) || e < s) {
+    return { totalDays: 0, workingDays: 0 };
+  }
+
+  let totalDays = 0;
+  let workingDays = 0;
+  const cursor = new Date(s);
+  while (cursor <= e) {
+    totalDays += 1;
+    if (isThaiGovernmentWorkingDay(cursor)) {
+      workingDays += 1;
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  return { totalDays, workingDays };
+}
+
 interface MissionChartModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -58,8 +142,15 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
   const [group1Locs, setGroup1Locs] = useState<string[]>(DEFAULT_GROUP1_LOCS);
   const [group2Locs, setGroup2Locs] = useState<string[]>(DEFAULT_GROUP2_LOCS);
   const [chartType, setChartType] = useState<'both' | 'pie' | 'bar'>('both');
+  const [includeFixedDaily, setIncludeFixedDaily] = useState<boolean>(true);
   const [manualOverrides, setManualOverrides] = useState<Record<string, number | undefined>>({});
   const [isCopied, setIsCopied] = useState(false);
+
+  // Calculate fixed daily days from selected date range (all days for 904 meeting room, Thai working days for flag sound system)
+  const rangeStats = useMemo(
+    () => calculateRangeStats(dateFrom, dateTo, missions),
+    [dateFrom, dateTo, missions]
+  );
 
   // Load dynamic location groups from /api/pptx/rules when modal opens
   useEffect(() => {
@@ -149,8 +240,18 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
   }, [missions, group1Locs, group2Locs]);
 
   const topics: ChartTopic[] = useMemo(() => {
+    const fixedMeetingAdd = includeFixedDaily ? rangeStats.totalDays : 0;
+    const fixedSoundAdd = includeFixedDaily ? rangeStats.workingDays : 0;
+
+    const computed = {
+      meeting: autoCounts.meeting + fixedMeetingAdd,
+      sound: autoCounts.sound + fixedSoundAdd,
+      lecturer: autoCounts.lecturer,
+      training: autoCounts.training
+    };
+
     const getCount = (key: ChartTopic['key']) =>
-      manualOverrides[key] !== undefined ? Math.max(0, manualOverrides[key]!) : autoCounts[key];
+      manualOverrides[key] !== undefined ? Math.max(0, manualOverrides[key]!) : computed[key];
 
     return [
       {
@@ -194,7 +295,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
         count: getCount('training')
       }
     ];
-  }, [autoCounts, manualOverrides]);
+  }, [autoCounts, manualOverrides, includeFixedDaily, rangeStats]);
 
   // Only topics with count > 0 appear in charts ("ถ้าไม่มีไม่แสดงในแผนภูมิ")
   const activeTopics = useMemo(() => topics.filter((t) => t.count > 0), [topics]);
@@ -209,10 +310,10 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
 
   const dateRangeSubtitle = useMemo(() => {
     if (dateFrom && dateTo) {
-      return `ช่วงวันที่ ${formatThaiDateShort(dateFrom)} - ${formatThaiDateShort(dateTo)}`;
+      return toThaiDigits(`ระหว่างวันที่ ${formatThaiDateShort(dateFrom)} - ${formatThaiDateShort(dateTo)}`);
     }
-    if (dateFrom) return `ตั้งแต่วันที่ ${formatThaiDateShort(dateFrom)}`;
-    if (dateTo) return `ถึงวันที่ ${formatThaiDateShort(dateTo)}`;
+    if (dateFrom) return toThaiDigits(`ตั้งแต่วันที่ ${formatThaiDateShort(dateFrom)}`);
+    if (dateTo) return toThaiDigits(`ถึงวันที่ ${formatThaiDateShort(dateTo)}`);
     return 'สรุปข้อมูลภารกิจทั้งหมดในตาราง';
   }, [dateFrom, dateTo]);
 
@@ -255,7 +356,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
   // Copy 4-line summary text (formatted cleanly with Thai digits)
   const handleCopySummary = async () => {
     const lines = [
-      `📊 สรุปสถิติการปฏิบัติภารกิจ (${dateRangeSubtitle})`,
+      `📊 ผลการปฏิบัติงาน ผสส.อย. (ด้านการสนับสนุน) (${dateRangeSubtitle})`,
       ...topics.map((t) =>
         t.count > 0
           ? `${t.label} จำนวน ${toThaiDigits(t.count)} ครั้ง`
@@ -309,7 +410,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
     ctx.fillStyle = '#FFFFFF';
     ctx.font = `bold 34px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
-    ctx.fillText('สรุปสถิติการปฏิบัติภารกิจ แผนกสื่อสาร อย.', width / 2, 38);
+    ctx.fillText('ผลการปฏิบัติงาน ผสส.อย. (ด้านการสนับสนุน)', width / 2, 38);
 
     ctx.fillStyle = '#BFDBFE';
     ctx.font = `bold 21px ${FONT_FAMILY}`;
@@ -342,7 +443,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
           const midAngle = startAngle + sliceAngle / 2;
           const tx = centerX + radius * 0.62 * Math.cos(midAngle);
           const ty = centerY + radius * 0.62 * Math.sin(midAngle);
-          const pct = (fraction * 100).toFixed(1).replace(/\.0$/, '');
+          const pct = toThaiDigits((fraction * 100).toFixed(1).replace(/\.0$/, ''));
           ctx.fillStyle = '#FFFFFF';
           ctx.font = `bold 22px ${FONT_FAMILY}`;
           ctx.textAlign = 'center';
@@ -438,7 +539,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
       const row = Math.floor(idx / cols);
       const lx = 58 + col * ((width - 116) / cols);
       const ly = legendY + 42 + row * legendRowHeight;
-      const pct = ((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, '');
+      const pct = toThaiDigits(((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, ''));
 
       ctx.fillStyle = t.color;
       ctx.beginPath();
@@ -489,9 +590,25 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
           {/* Summary & Editable Counts Grid (4 Topics) */}
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-slate-700">
-                สรุปจำนวนตามหัวข้อ (รายการที่เป็น 0 จะไม่แสดงในแผนภูมิ):
-              </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-bold text-slate-700">
+                  สรุปจำนวนตามหัวข้อ (รายการที่เป็น 0 จะไม่แสดงในแผนภูมิ):
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 px-2.5 py-1 rounded-lg cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeFixedDaily}
+                    onChange={(e) => {
+                      setIncludeFixedDaily(e.target.checked);
+                      setManualOverrides({});
+                    }}
+                    className="rounded accent-red-600"
+                  />
+                  <span>
+                    รวมภารกิจประจำ (๙๐๔ +{toThaiDigits(rangeStats.totalDays)} วัน / เคารพธงชาติ +{toThaiDigits(rangeStats.workingDays)} วันราชการ)
+                  </span>
+                </label>
+              </div>
               <div className="flex items-center gap-2">
                 {Object.keys(manualOverrides).length > 0 && (
                   <button
@@ -668,7 +785,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
                             fontSize="18"
                             fontWeight="bold"
                           >
-                            100%
+                            ๑๐๐%
                           </text>
                         </g>
                       ) : (
@@ -684,7 +801,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
                               fontSize="14"
                               fontWeight="bold"
                             >
-                              {slice.pct}%
+                              {toThaiDigits(slice.pct)}%
                             </text>
                           )}
                         </g>
@@ -703,7 +820,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
                             <span className="text-slate-800 font-medium truncate">{t.label}</span>
                           </div>
                           <span className="font-bold text-slate-900 shrink-0 ml-2">
-                            {toThaiDigits(t.count)} ครั้ง ({pct}%)
+                            {toThaiDigits(t.count)} ครั้ง ({toThaiDigits(pct)}%)
                           </span>
                         </div>
                       );
@@ -729,7 +846,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
                           <div className="flex items-center justify-between text-xs gap-2">
                             <span className="font-bold text-slate-800 truncate">{t.label}</span>
                             <span className="font-extrabold text-slate-900 shrink-0">
-                              {toThaiDigits(t.count)} ครั้ง ({sharePct}%)
+                              {toThaiDigits(t.count)} ครั้ง ({toThaiDigits(sharePct)}%)
                             </span>
                           </div>
                           <div className="w-full h-7 bg-slate-200/80 rounded-lg overflow-hidden p-0.5">
