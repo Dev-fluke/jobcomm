@@ -160,7 +160,9 @@ function populateSlideXml(slideXmlTemplate, slideMissions, startOrderNum, isFirs
         if (!cells[3].includes('<a:t>√</a:t>')) {
            cells[3] = cells[3].replace(/<a:endParaRPr[\s\S]*?<\/a:endParaRPr>/, makeTextRun('√'));
         }
-        // Template row 2 cell 3 might be cloned, so check for empty cells in other rows
+        if (m.remarkOverride && cells[5]) {
+           cells[5] = cells[5].replace(/<a:endParaRPr[\s\S]*?<\/a:endParaRPr>/, makeTextRun(m.remarkOverride));
+        }
       }
     } else {
       // Empty row
@@ -179,39 +181,87 @@ function populateSlideXml(slideXmlTemplate, slideMissions, startOrderNum, isFirs
   return slideXml;
 }
 
+function calculateRangeDays(startDate, endDate, missions = []) {
+  let sStr = (startDate || '').trim();
+  let eStr = (endDate || '').trim();
+
+  if (!sStr && !eStr && missions.length > 0) {
+    const validDates = missions
+      .flatMap((m) => [m.start_date, m.end_date || m.start_date])
+      .filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort();
+    if (validDates.length > 0) {
+      sStr = validDates[0];
+      eStr = validDates[validDates.length - 1];
+    }
+  } else if (sStr && !eStr) {
+    eStr = sStr;
+  } else if (!sStr && eStr) {
+    sStr = eStr;
+  }
+
+  if (!sStr || !eStr) return null;
+  const s = new Date(sStr + 'T00:00:00');
+  const e = new Date(eStr + 'T00:00:00');
+  if (isNaN(s.getTime()) || isNaN(e.getTime())) return null;
+
+  const diffDays = Math.round((e.getTime() - s.getTime()) / 86400000) + 1;
+  return diffDays >= 1 ? diffDays : 1;
+}
+
 /**
  * Generate populated PowerPoint presentation buffer from template
  * @param {Array} missions List of mission objects
+ * @param {Object|null} pptxRules Custom prefix & ordering rules
+ * @param {Object} options Optional { startDate, endDate }
  * @returns {Promise<Buffer>}
  */
-export async function generatePptxReport(missions = [], pptxRules = null) {
-  // Requirement 4 & 5: Always add 2 fixed missions at the top
+export async function generatePptxReport(missions = [], pptxRules = null, options = {}) {
+  const totalDays = calculateRangeDays(options?.startDate, options?.endDate, missions);
+  const daysRemark = totalDays ? `รวม ${toThaiDigits(totalDays)} วัน` : '';
+
+  // Fixed mission for Group 1 (สนับสนุน จนท.ควบคุมห้องประชุม)
   const fixedMission1 = {
     _fixedRow: true,
     title: 'สนับสนุน จนท.ควบคุมห้องประชุม ศปก.อย.เขตพระราชฐาน พระตำหนักที่ประทับ ๙๐๔ ดอนเมือง',
     start_date: 'FIXED1',
     dateTextOverride: 'ทุกวัน เวลา ๐๗๐๐',
+    remarkOverride: daysRemark
   };
+
+  // Fixed mission for Group 2 (สนับสนุน จนท.และจัดเครื่องขยายเสียง)
   const fixedMission2 = {
     _fixedRow: true,
     title: 'สนับสนุน จนท.จัดเครื่องเสียงเคารพธงชาติ',
     start_date: 'FIXED2',
     dateTextOverride: 'ทุกวันราชการ เวลา ๐๗๓๐',
+    remarkOverride: daysRemark
   };
-  
-  let orderedMissions = [...missions];
+
   if (pptxRules?.sortByGroup !== false) {
     const order = Array.isArray(pptxRules?.groupOrder)
       ? pptxRules.groupOrder
       : ['group1', 'group2', 'default'];
-    orderedMissions.sort((a, b) => {
-      const rankA = order.indexOf(getMissionGroupKey(a, pptxRules));
-      const rankB = order.indexOf(getMissionGroupKey(b, pptxRules));
-      return (rankA === -1 ? 99 : rankA) - (rankB === -1 ? 99 : rankB);
-    });
-  }
 
-  missions = [fixedMission1, fixedMission2, ...orderedMissions];
+    const buckets = {
+      group1: [fixedMission1],
+      group2: [fixedMission2],
+      default: []
+    };
+
+    for (const m of missions) {
+      const key = getMissionGroupKey(m, pptxRules);
+      if (buckets[key]) {
+        buckets[key].push(m);
+      } else {
+        buckets.default.push(m);
+      }
+    }
+
+    missions = order.flatMap((key) => buckets[key] || []);
+  } else {
+    missions = [fixedMission1, fixedMission2, ...missions];
+  }
 
   const desktopPath = 'C:\\Users\\ICTSFC1\\Desktop\\แอพภารกิจ ผสส\\temppt.pptx';
   const fallbackPath = path.join(__dirname, 'templates', 'temppt.pptx');

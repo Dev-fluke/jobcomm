@@ -540,10 +540,10 @@ app.put('/api/pptx/rules', async (req, res) => {
 // POST export PowerPoint (.pptx) report from template
 app.post('/api/export-pptx', async (req, res) => {
   try {
-    const { missions } = req.body;
+    const { missions, startDate, endDate } = req.body;
     const missionList = Array.isArray(missions) ? missions : [];
     const rules = await getPptxRules();
-    const buffer = await generatePptxReport(missionList, rules);
+    const buffer = await generatePptxReport(missionList, rules, { startDate, endDate });
 
     const filename = `JobComm_Report_${Date.now()}.pptx`;
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.presentationml.presentation');

@@ -166,7 +166,7 @@ export const DesktopTableView: React.FC<DesktopTableViewProps> = ({
       const res = await fetch(`${API_BASE}/export-pptx`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ missions: filtered })
+        body: JSON.stringify({ missions: filtered, startDate, endDate })
       });
 
       if (!res.ok) {
@@ -388,13 +388,77 @@ export const DesktopTableView: React.FC<DesktopTableViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
+              {/* Fixed Daily Mission Row 1 (ห้ามลบ) */}
+              <tr className="bg-red-50/50 hover:bg-red-50/80 transition-colors">
+                <td className="px-3 py-3 text-center font-bold text-red-600">1</td>
+                <td className="px-4 py-3 font-bold text-red-700">
+                  สนับสนุน จนท.ควบคุมห้องประชุม ศปก.อย.เขตพระราชฐาน พระตำหนักที่ประทับ ๙๐๔ ดอนเมือง
+                </td>
+                <td className="px-3 py-3 text-red-700 whitespace-nowrap">
+                  <div className="font-semibold">ทุกวัน</div>
+                  <div className="text-xs text-red-600">07:00 น.</div>
+                </td>
+                <td className="px-4 py-3 text-red-700 font-medium">ศปก.อย.เขตพระราชฐาน ๙๐๔</td>
+                <td className="px-4 py-3 text-red-600 font-bold">ทำทุกวัน</td>
+                <td className="px-3 py-3 text-red-700">จนท.สื่อสาร</td>
+                <td className="px-3 py-3 text-center">
+                  <span className="text-red-400 text-xs">-</span>
+                </td>
+                <td className="px-3 py-3 text-center">
+                  <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-red-100 text-red-700 border border-red-200">
+                    ภารกิจประจำ
+                  </span>
+                </td>
+                <td className="px-3 py-3 text-center">
+                  <span
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-red-100 text-red-700 border border-red-300 select-none"
+                    title="ภารกิจประจำ ไม่สามารถลบได้"
+                  >
+                    <Lock className="w-3 h-3" />
+                    <span>ห้ามลบ</span>
+                  </span>
+                </td>
+              </tr>
+
+              {/* Fixed Daily Mission Row 2 (ห้ามลบ) */}
+              <tr className="bg-red-50/50 hover:bg-red-50/80 transition-colors">
+                <td className="px-3 py-3 text-center font-bold text-red-600">2</td>
+                <td className="px-4 py-3 font-bold text-red-700">
+                  สนับสนุน จนท.จัดเครื่องเสียงเคารพธงชาติ
+                </td>
+                <td className="px-3 py-3 text-red-700 whitespace-nowrap">
+                  <div className="font-semibold">ทุกวันราชการ</div>
+                  <div className="text-xs text-red-600">07:30 น.</div>
+                </td>
+                <td className="px-4 py-3 text-red-700 font-medium">บก.อย.</td>
+                <td className="px-4 py-3 text-red-600 font-bold">ทำทุกวัน</td>
+                <td className="px-3 py-3 text-red-700">จนท.สื่อสาร</td>
+                <td className="px-3 py-3 text-center">
+                  <span className="text-red-400 text-xs">-</span>
+                </td>
+                <td className="px-3 py-3 text-center">
+                  <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-red-100 text-red-700 border border-red-200">
+                    ภารกิจประจำ
+                  </span>
+                </td>
+                <td className="px-3 py-3 text-center">
+                  <span
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-red-100 text-red-700 border border-red-300 select-none"
+                    title="ภารกิจประจำ ไม่สามารถลบได้"
+                  >
+                    <Lock className="w-3 h-3" />
+                    <span>ห้ามลบ</span>
+                  </span>
+                </td>
+              </tr>
+
               {filtered.length > 0 ? (
                 filtered.map((m, index) => {
                   const autoStatus = getAutomaticMissionStatus(m);
                   return (
                     <tr key={m.id} className="hover:bg-slate-50 transition-colors">
                       <td className="px-3 py-3 text-center font-medium text-slate-500">
-                        {index + 1}
+                        {index + 3}
                       </td>
                       <td className="px-4 py-3 font-semibold text-slate-900">
                         {m.title}
