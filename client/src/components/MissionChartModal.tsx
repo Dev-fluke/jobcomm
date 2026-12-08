@@ -273,16 +273,22 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
     }
   };
 
-  // Export crisp high-DPI PNG image via HTML5 Canvas
+  // Export crisp high-DPI PNG image via HTML5 Canvas (TH SarabunPSK + dynamic height)
   const handleDownloadPNG = (mode: 'pie' | 'bar' | 'both') => {
     if (activeTopics.length === 0) {
       onToast?.('ไม่มีข้อมูลสำหรับสร้างแผนภูมิ', 'error');
       return;
     }
 
+    const FONT_FAMILY = '"TH SarabunPSK", "TH Sarabun New", "Sarabun", sans-serif';
     const scale = 2;
-    const width = mode === 'both' ? 1160 : 760;
-    const height = mode === 'both' ? 620 : 540;
+    const width = mode === 'both' ? 1200 : 800;
+    const cols = mode === 'both' ? 2 : 1;
+    const legendRows = Math.ceil(activeTopics.length / cols);
+    const legendRowHeight = 38;
+    const legendBoxHeight = 28 + legendRows * legendRowHeight + 16;
+    const legendY = mode === 'both' ? 465 : 435;
+    const height = legendY + legendBoxHeight + 28;
 
     const canvas = document.createElement('canvas');
     canvas.width = width * scale;
@@ -298,22 +304,22 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
 
     // Top Header Banner
     ctx.fillStyle = '#1E3A8A';
-    ctx.fillRect(0, 0, width, 74);
+    ctx.fillRect(0, 0, width, 84);
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 24px "Sarabun", "Tahoma", sans-serif';
+    ctx.font = `bold 34px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
-    ctx.fillText('สรุปสถิติการปฏิบัติภารกิจ แผนกสื่อสาร อย.', width / 2, 34);
+    ctx.fillText('สรุปสถิติการปฏิบัติภารกิจ แผนกสื่อสาร อย.', width / 2, 38);
 
     ctx.fillStyle = '#BFDBFE';
-    ctx.font = '15px "Sarabun", "Tahoma", sans-serif';
-    ctx.fillText(`${dateRangeSubtitle}  •  รวมทั้งหมด ${toThaiDigits(totalCount)} ครั้ง`, width / 2, 58);
+    ctx.font = `bold 21px ${FONT_FAMILY}`;
+    ctx.fillText(`${dateRangeSubtitle}  •  รวมทั้งหมด ${toThaiDigits(totalCount)} ครั้ง`, width / 2, 68);
 
     const drawPie = (centerX: number, centerY: number, radius: number) => {
       ctx.fillStyle = '#1E293B';
-      ctx.font = 'bold 18px "Sarabun", "Tahoma", sans-serif';
+      ctx.font = `bold 26px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
-      ctx.fillText('แผนภูมิวงกลม (สัดส่วนภารกิจ)', centerX, 112);
+      ctx.fillText('แผนภูมิวงกลม (สัดส่วนภารกิจ)', centerX, 122);
 
       let startAngle = -Math.PI / 2;
       activeTopics.forEach((t) => {
@@ -338,7 +344,7 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
           const ty = centerY + radius * 0.62 * Math.sin(midAngle);
           const pct = (fraction * 100).toFixed(1).replace(/\.0$/, '');
           ctx.fillStyle = '#FFFFFF';
-          ctx.font = 'bold 15px "Sarabun", "Tahoma", sans-serif';
+          ctx.font = `bold 22px ${FONT_FAMILY}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(`${pct}%`, tx, ty);
@@ -351,9 +357,9 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
 
     const drawBar = (startX: number, startY: number, boxW: number, boxH: number) => {
       ctx.fillStyle = '#1E293B';
-      ctx.font = 'bold 18px "Sarabun", "Tahoma", sans-serif';
+      ctx.font = `bold 26px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
-      ctx.fillText('แผนภูมิแท่ง (จำนวนครั้งแต่ละภารกิจ)', startX + boxW / 2, 112);
+      ctx.fillText('แผนภูมิแท่ง (จำนวนครั้งแต่ละภารกิจ)', startX + boxW / 2, 122);
 
       const chartLeft = startX + 36;
       const chartRight = startX + boxW - 24;
@@ -383,10 +389,10 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
       ctx.stroke();
 
       const slotW = chartW / activeTopics.length;
-      const barW = Math.min(72, slotW * 0.56);
+      const barW = Math.min(76, slotW * 0.56);
 
       activeTopics.forEach((t, i) => {
-        const barH = (t.count / maxCount) * (chartH - 18);
+        const barH = (t.count / maxCount) * (chartH - 22);
         const bx = chartLeft + i * slotW + (slotW - barW) / 2;
         const by = chartBottom - barH;
 
@@ -398,53 +404,51 @@ export const MissionChartModal: React.FC<MissionChartModalProps> = ({
 
         // Count above bar
         ctx.fillStyle = '#0F172A';
-        ctx.font = 'bold 15px "Sarabun", "Tahoma", sans-serif';
+        ctx.font = `bold 22px ${FONT_FAMILY}`;
         ctx.textAlign = 'center';
         ctx.fillText(`${toThaiDigits(t.count)} ครั้ง`, bx + barW / 2, by - 8);
 
         // Label below bar
         ctx.fillStyle = '#334155';
-        ctx.font = 'bold 13px "Sarabun", "Tahoma", sans-serif';
-        ctx.fillText(t.shortLabel, bx + barW / 2, chartBottom + 22);
+        ctx.font = `bold 19px ${FONT_FAMILY}`;
+        ctx.fillText(t.shortLabel, bx + barW / 2, chartBottom + 26);
       });
     };
 
     if (mode === 'both') {
-      drawPie(260, 275, 130);
-      drawBar(540, 125, 580, 325);
+      drawPie(275, 285, 135);
+      drawBar(560, 135, 600, 315);
     } else if (mode === 'pie') {
-      drawPie(width / 2, 260, 130);
+      drawPie(width / 2, 275, 135);
     } else {
-      drawBar(60, 125, width - 120, 300);
+      drawBar(60, 135, width - 120, 295);
     }
 
-    // Bottom Legend Box (only activeTopics!)
-    const legendY = mode === 'both' ? 468 : 420;
+    // Bottom Legend Box (dynamically sized, never overflows!)
     ctx.fillStyle = '#F8FAFC';
     ctx.strokeStyle = '#CBD5E1';
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(36, legendY, width - 72, height - legendY - 24, 10);
+    ctx.roundRect(36, legendY, width - 72, legendBoxHeight, 12);
     ctx.fill();
     ctx.stroke();
 
-    const cols = mode === 'both' ? 2 : 1;
     activeTopics.forEach((t, idx) => {
       const col = idx % cols;
       const row = Math.floor(idx / cols);
       const lx = 58 + col * ((width - 116) / cols);
-      const ly = legendY + 32 + row * 34;
+      const ly = legendY + 42 + row * legendRowHeight;
       const pct = ((t.count / totalCount) * 100).toFixed(1).replace(/\.0$/, '');
 
       ctx.fillStyle = t.color;
       ctx.beginPath();
-      ctx.roundRect(lx, ly - 12, 16, 16, 4);
+      ctx.roundRect(lx, ly - 15, 18, 18, 4);
       ctx.fill();
 
       ctx.fillStyle = '#0F172A';
-      ctx.font = 'bold 15px "Sarabun", "Tahoma", sans-serif';
+      ctx.font = `bold 23px ${FONT_FAMILY}`;
       ctx.textAlign = 'left';
-      ctx.fillText(`${t.label} : จำนวน ${toThaiDigits(t.count)} ครั้ง (${pct}%)`, lx + 26, ly + 1);
+      ctx.fillText(`${t.label} : จำนวน ${toThaiDigits(t.count)} ครั้ง (${pct}%)`, lx + 28, ly);
     });
 
     const link = document.createElement('a');
