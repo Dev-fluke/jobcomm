@@ -60,12 +60,16 @@ interface SupabaseUsage {
   };
 }
 
+type PptxGroupKey = 'group1' | 'group2' | 'default';
+
 interface PptxRules {
   group1Prefix: string;
   group1Locations: string[];
   group2Prefix: string;
   group2Locations: string[];
   defaultPrefix: string;
+  groupOrder: PptxGroupKey[];
+  sortByGroup: boolean;
 }
 
 const DEFAULT_PPTX_RULES: PptxRules = {
@@ -79,7 +83,9 @@ const DEFAULT_PPTX_RULES: PptxRules = {
     'ห้องโถง บก.อย.',
     'หอพระไพรีพินาศ'
   ],
-  defaultPrefix: 'สนับสนุน จนท.'
+  defaultPrefix: 'สนับสนุน จนท.',
+  groupOrder: ['group1', 'group2', 'default'],
+  sortByGroup: true
 };
 
 interface LineSettingsViewProps {
@@ -251,12 +257,25 @@ export const LineSettingsView: React.FC<LineSettingsViewProps> = ({ onToast, onB
     }
   };
 
+  const handleMovePptxGroup = (index: number, direction: -1 | 1) => {
+    setPptxRules((prev) => {
+      const order = Array.isArray(prev.groupOrder) && prev.groupOrder.length === 3
+        ? [...prev.groupOrder]
+        : (['group1', 'group2', 'default'] as PptxGroupKey[]);
+      const targetIndex = index + direction;
+      if (targetIndex < 0 || targetIndex >= order.length) return prev;
+      [order[index], order[targetIndex]] = [order[targetIndex], order[index]];
+      return { ...prev, groupOrder: order };
+    });
+  };
+
   const handleResetPptxRules = () => {
     if (confirm('ต้องการคืนค่าหลักเกณฑ์คำนำหน้า PowerPoint เป็นค่าเริ่มต้นหรือไม่?')) {
       setPptxRules({
         ...DEFAULT_PPTX_RULES,
         group1Locations: [...DEFAULT_PPTX_RULES.group1Locations],
-        group2Locations: [...DEFAULT_PPTX_RULES.group2Locations]
+        group2Locations: [...DEFAULT_PPTX_RULES.group2Locations],
+        groupOrder: [...DEFAULT_PPTX_RULES.groupOrder]
       });
     }
   };
@@ -842,6 +861,89 @@ export const LineSettingsView: React.FC<LineSettingsViewProps> = ({ onToast, onB
               กำหนดกลุ่มสถานที่เพื่อให้ระบบเติมคำนำหน้าภารกิจอัตโนมัติเวลาส่งออกไฟล์ PowerPoint
             </p>
           </div>
+        </div>
+
+        {/* Group Display Order Control */}
+        <div className="p-4 rounded-xl bg-orange-50/50 border border-orange-200 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <span className="block text-xs font-bold text-orange-950">
+                ลำดับการแสดงผลในรายงาน PowerPoint
+              </span>
+              <span className="text-[11px] text-slate-600">
+                {pptxRules.sortByGroup
+                  ? 'เปิดใช้งาน: จัดเรียงภารกิจตามลำดับกลุ่มด้านล่าง (กดลูกศร ขึ้น/ลง เพื่อสลับลำดับ)'
+                  : 'ปิดใช้งาน: แสดงเรียงตามลำดับวันที่/ตารางเดิมโดยไม่แยกกลุ่ม'}
+              </span>
+            </div>
+            <label className="relative inline-flex items-center cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={pptxRules.sortByGroup}
+                onChange={(e) => setPptxRules((prev) => ({ ...prev, sortByGroup: e.target.checked }))}
+                className="sr-only peer"
+              />
+              <div className="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-600"></div>
+            </label>
+          </div>
+
+          {pptxRules.sortByGroup && (
+            <div className="space-y-1.5 pt-1">
+              {(pptxRules.groupOrder?.length === 3
+                ? pptxRules.groupOrder
+                : (['group1', 'group2', 'default'] as PptxGroupKey[])
+              ).map((groupKey, idx) => {
+                const label =
+                  groupKey === 'group1'
+                    ? pptxRules.group1Prefix || DEFAULT_PPTX_RULES.group1Prefix
+                    : groupKey === 'group2'
+                    ? pptxRules.group2Prefix || DEFAULT_PPTX_RULES.group2Prefix
+                    : pptxRules.defaultPrefix || DEFAULT_PPTX_RULES.defaultPrefix;
+                const badgeColor =
+                  groupKey === 'group1'
+                    ? 'bg-blue-100 text-blue-900 border-blue-200'
+                    : groupKey === 'group2'
+                    ? 'bg-emerald-100 text-emerald-900 border-emerald-200'
+                    : 'bg-slate-200 text-slate-800 border-slate-300';
+
+                return (
+                  <div
+                    key={groupKey}
+                    className="flex items-center justify-between gap-2 p-2.5 bg-white border border-orange-200 rounded-lg shadow-2xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-6 h-6 rounded-full bg-orange-600 text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+                        {idx + 1}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded text-[11px] font-bold border truncate ${badgeColor}`}>
+                        {label}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleMovePptxGroup(idx, -1)}
+                        disabled={idx === 0}
+                        className="p-1 rounded border border-slate-300 bg-slate-50 hover:bg-slate-200 text-slate-700 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                        title="เลื่อนขึ้น (แสดงก่อน)"
+                      >
+                        <ChevronUp className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleMovePptxGroup(idx, 1)}
+                        disabled={idx === 2}
+                        className="p-1 rounded border border-slate-300 bg-slate-50 hover:bg-slate-200 text-slate-700 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                        title="เลื่อนลง (แสดงทีหลัง)"
+                      >
+                        <ChevronDown className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Group 1: ห้องประชุม */}
