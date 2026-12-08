@@ -376,6 +376,119 @@ export async function deleteStaffMember(id) {
   return { id };
 }
 
+export const DEFAULT_PPTX_RULES = {
+  group1Prefix: 'สนับสนุน จนท.ควบคุมห้องประชุม',
+  group1Locations: ['ห้องประชุม อย.1', 'ห้องประชุม อย.3', 'ห้องประชุม ศยพ.ศปก.ทอ.'],
+  group2Prefix: 'สนับสนุน จนท.และจัดเครื่องขยายเสียง',
+  group2Locations: [
+    'ห้องประชุม อย.2',
+    'โรงเลี้ยง พัน.2 กรม ปพ.อย.',
+    'ลานอเนกประสงค์ อาคารรณนภากาศ',
+    'ห้องโถง บก.อย.',
+    'หอพระไพรีพินาศ'
+  ],
+  defaultPrefix: 'สนับสนุน จนท.',
+  groupOrder: ['group1', 'group2', 'default'],
+  sortByGroup: true
+};
+
+function sanitizePptxRules(raw) {
+  const cleanList = (arr, fallback) => {
+    if (!Array.isArray(arr)) return [...fallback];
+    return arr.map((s) => String(s || '').trim()).filter(Boolean);
+  };
+  const validKeys = ['group1', 'group2', 'default'];
+  let groupOrder = [...DEFAULT_PPTX_RULES.groupOrder];
+  if (Array.isArray(raw?.groupOrder)) {
+    const filtered = raw.groupOrder.filter((k) => validKeys.includes(k));
+    const unique = [...new Set(filtered)];
+    for (const k of validKeys) {
+      if (!unique.includes(k)) unique.push(k);
+    }
+    groupOrder = unique;
+  }
+  return {
+    group1Prefix:
+      typeof raw?.group1Prefix === 'string' && raw.group1Prefix.trim()
+        ? raw.group1Prefix.trim()
+        : DEFAULT_PPTX_RULES.group1Prefix,
+    group1Locations: cleanList(raw?.group1Locations, DEFAULT_PPTX_RULES.group1Locations),
+    group2Prefix:
+      typeof raw?.group2Prefix === 'string' && raw.group2Prefix.trim()
+        ? raw.group2Prefix.trim()
+        : DEFAULT_PPTX_RULES.group2Prefix,
+    group2Locations: cleanList(raw?.group2Locations, DEFAULT_PPTX_RULES.group2Locations),
+    defaultPrefix:
+      typeof raw?.defaultPrefix === 'string' && raw.defaultPrefix.trim()
+        ? raw.defaultPrefix.trim()
+        : DEFAULT_PPTX_RULES.defaultPrefix,
+    groupOrder,
+    sortByGroup: raw?.sortByGroup !== undefined ? Boolean(raw.sortByGroup) : true
+  };
+}
+
+export async function getPptxRules() {
+  try {
+    let row = null;
+    if (isSupabase) {
+      const { data } = await supabase
+        .from('personnel')
+        .select('*')
+        .eq('name', 'PPTX_CONFIG:RULES')
+        .maybeSingle();
+      row = data;
+    } else {
+      row = db.prepare("SELECT * FROM personnel WHERE name = 'PPTX_CONFIG:RULES'").get();
+    }
+
+    if (row && row.role) {
+      return sanitizePptxRules(JSON.parse(row.role));
+    }
+  } catch (err) {
+    console.error('Error loading PPTX rules:', err);
+  }
+  return {
+    ...DEFAULT_PPTX_RULES,
+    group1Locations: [...DEFAULT_PPTX_RULES.group1Locations],
+    group2Locations: [...DEFAULT_PPTX_RULES.group2Locations]
+  };
+}
+
+export async function savePptxRules(rules) {
+  const clean = sanitizePptxRules(rules);
+  const roleJson = JSON.stringify(clean);
+
+  if (isSupabase) {
+    const { data: existing } = await supabase
+      .from('personnel')
+      .select('id')
+      .eq('name', 'PPTX_CONFIG:RULES')
+      .maybeSingle();
+
+    if (existing) {
+      const { error } = await supabase
+        .from('personnel')
+        .update({ role: roleJson })
+        .eq('id', existing.id);
+      if (error) throw error;
+    } else {
+      const { error } = await supabase
+        .from('personnel')
+        .insert({ name: 'PPTX_CONFIG:RULES', role: roleJson });
+      if (error) throw error;
+    }
+    return clean;
+  }
+
+  const existing = db.prepare("SELECT id FROM personnel WHERE name = 'PPTX_CONFIG:RULES'").get();
+  if (existing) {
+    db.prepare('UPDATE personnel SET role = ? WHERE id = ?').run(roleJson, existing.id);
+  } else {
+    db.prepare('INSERT INTO personnel (name, role) VALUES (?, ?)').run('PPTX_CONFIG:RULES', roleJson);
+  }
+  return clean;
+}
+
 export async function getPresets() {
   if (isSupabase) {
     const [catsRes, locsRes, persRes] = await Promise.all([
@@ -386,13 +499,17 @@ export async function getPresets() {
     return {
       categories: catsRes.data || [],
       locations: locsRes.data || [],
-      personnel: (persRes.data || []).filter((p) => !p.name?.startsWith('STAFF_DIR'))
+      personnel: (persRes.data || []).filter(
+        (p) => !p.name?.startsWith('STAFF_DIR') && !p.name?.startsWith('PPTX_CONFIG:')
+      )
     };
   }
 
   const categories = db.prepare('SELECT * FROM categories ORDER BY id ASC').all();
   const locations = db.prepare('SELECT * FROM locations ORDER BY id ASC').all();
-  const personnel = db.prepare("SELECT * FROM personnel WHERE name NOT LIKE 'STAFF_DIR%' ORDER BY id ASC").all();
+  const personnel = db
+    .prepare("SELECT * FROM personnel WHERE name NOT LIKE 'STAFF_DIR%' AND name NOT LIKE 'PPTX_CONFIG:%' ORDER BY id ASC")
+    .all();
   return { categories, locations, personnel };
 }
 

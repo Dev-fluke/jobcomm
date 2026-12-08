@@ -26,7 +26,10 @@ import {
   createStaffMember,
   updateStaffMember,
   deleteStaffMember,
-  parseAttachmentUrls
+  parseAttachmentUrls,
+  getPptxRules,
+  savePptxRules,
+  DEFAULT_PPTX_RULES
 } from './db.js';
 import { generatePptxReport } from './pptExporter.js';
 
@@ -514,12 +517,33 @@ app.get('/api/stats', async (req, res) => {
   }
 });
 
+// GET PowerPoint prefix rules
+app.get('/api/pptx/rules', async (req, res) => {
+  try {
+    const rules = await getPptxRules();
+    res.json({ success: true, data: rules, defaults: DEFAULT_PPTX_RULES });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// PUT update PowerPoint prefix rules
+app.put('/api/pptx/rules', async (req, res) => {
+  try {
+    const saved = await savePptxRules(req.body || {});
+    res.json({ success: true, data: saved, message: 'บันทึกหลักเกณฑ์คำนำหน้า PowerPoint สำเร็จ' });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 // POST export PowerPoint (.pptx) report from template
 app.post('/api/export-pptx', async (req, res) => {
   try {
     const { missions } = req.body;
     const missionList = Array.isArray(missions) ? missions : [];
-    const buffer = await generatePptxReport(missionList);
+    const rules = await getPptxRules();
+    const buffer = await generatePptxReport(missionList, rules);
 
     const filename = `JobComm_Report_${Date.now()}.pptx`;
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.presentationml.presentation');

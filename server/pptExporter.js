@@ -70,7 +70,29 @@ function makeTextRun(text) {
   return `<a:r><a:rPr kumimoji="0" lang="en-US" altLang="th-TH" sz="2000" b="0" i="0" u="none" strike="noStrike" cap="none" normalizeH="0" baseline="0" dirty="0"><a:ln><a:noFill/></a:ln><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:effectLst/><a:latin typeface="TH SarabunPSK" panose="020B0500040200020003" pitchFamily="34" charset="-34"/><a:cs typeface="TH SarabunPSK" panose="020B0500040200020003" pitchFamily="34" charset="-34"/></a:rPr><a:t>${escaped}</a:t></a:r>`;
 }
 
-function populateSlideXml(slideXmlTemplate, slideMissions, startOrderNum, isFirstSlide = false) {
+function getMissionGroupKey(mission, pptxRules) {
+  const group1Locations = Array.isArray(pptxRules?.group1Locations)
+    ? pptxRules.group1Locations
+    : ['ห้องประชุม อย.1', 'ห้องประชุม อย.3', 'ห้องประชุม ศยพ.ศปก.ทอ.'];
+  const group2Locations = Array.isArray(pptxRules?.group2Locations)
+    ? pptxRules.group2Locations
+    : ['ห้องประชุม อย.2', 'โรงเลี้ยง พัน.2 กรม ปพ.อย.', 'ลานอเนกประสงค์ อาคารรณนภากาศ', 'ห้องโถง บก.อย.', 'หอพระไพรีพินาศ'];
+
+  const loc = (mission?.location || '').trim();
+  const normLoc = loc.replace(/\s+/g, '');
+  const matchesLocation = (targetList) =>
+    targetList.some((l) => {
+      const t = String(l || '').trim();
+      if (!t) return false;
+      return loc.includes(t) || normLoc.includes(t.replace(/\s+/g, ''));
+    });
+
+  if (matchesLocation(group1Locations)) return 'group1';
+  if (matchesLocation(group2Locations)) return 'group2';
+  return 'default';
+}
+
+function populateSlideXml(slideXmlTemplate, slideMissions, startOrderNum, isFirstSlide = false, pptxRules = null) {
   let slideXml = slideXmlTemplate;
   const tblMatch = slideXml.match(/<a:tbl>(.*?)<\/a:tbl>/s);
   if (!tblMatch) return slideXml;
@@ -78,6 +100,10 @@ function populateSlideXml(slideXmlTemplate, slideMissions, startOrderNum, isFirs
   const tableXml = tblMatch[0];
   const allRows = tableXml.match(/<a:tr.*?<\/a:tr>/gs);
   if (!allRows || allRows.length < 9) return slideXml;
+
+  const group1Prefix = (pptxRules?.group1Prefix || 'สนับสนุน จนท.ควบคุมห้องประชุม').trim();
+  const group2Prefix = (pptxRules?.group2Prefix || 'สนับสนุน จนท.และจัดเครื่องขยายเสียง').trim();
+  const defaultPrefix = (pptxRules?.defaultPrefix || 'สนับสนุน จนท.').trim();
 
   // Rows 2..8 are the 7 data rows in the template
   for (let i = 0; i < 7; i++) {
@@ -89,17 +115,15 @@ function populateSlideXml(slideXmlTemplate, slideMissions, startOrderNum, isFirs
     if (m) {
       const orderStr = toThaiDigits(startOrderNum + i);
       let prefix = '';
-      const loc = (m.location || '').trim();
-      const locGroup1 = ['ห้องประชุม อย.1', 'ห้องประชุม อย.3', 'ห้องประชุม ศยพ.ศปก.ทอ.'];
-      const locGroup2 = ['ห้องประชุม อย.2', 'โรงเลี้ยง พัน.2 กรม ปพ.อย.', 'ลานอเนกประสงค์ อาคารรณนภากาศ', 'ห้องโถง บก.อย.', 'หอพระไพรีพินาศ'];
-      
+
       if (!m._fixedRow) {
-        if (locGroup1.some(l => loc.includes(l))) {
-          prefix = 'สนับสนุน จนท.ควบคุมห้องประชุม ';
-        } else if (locGroup2.some(l => loc.includes(l))) {
-          prefix = 'สนับสนุน จนท.และจัดเครื่องขยายเสียง ';
+        const groupKey = getMissionGroupKey(m, pptxRules);
+        if (groupKey === 'group1') {
+          prefix = `${group1Prefix} `;
+        } else if (groupKey === 'group2') {
+          prefix = `${group2Prefix} `;
         } else {
-          prefix = 'สนับสนุน จนท. ';
+          prefix = `${defaultPrefix} `;
         }
       }
 
@@ -160,7 +184,7 @@ function populateSlideXml(slideXmlTemplate, slideMissions, startOrderNum, isFirs
  * @param {Array} missions List of mission objects
  * @returns {Promise<Buffer>}
  */
-export async function generatePptxReport(missions = []) {
+export async function generatePptxReport(missions = [], pptxRules = null) {
   // Requirement 4 & 5: Always add 2 fixed missions at the top
   const fixedMission1 = {
     _fixedRow: true,
@@ -175,7 +199,19 @@ export async function generatePptxReport(missions = []) {
     dateTextOverride: 'ทุกวันราชการ เวลา ๐๗๓๐',
   };
   
-  missions = [fixedMission1, fixedMission2, ...missions];
+  let orderedMissions = [...missions];
+  if (pptxRules?.sortByGroup !== false) {
+    const order = Array.isArray(pptxRules?.groupOrder)
+      ? pptxRules.groupOrder
+      : ['group1', 'group2', 'default'];
+    orderedMissions.sort((a, b) => {
+      const rankA = order.indexOf(getMissionGroupKey(a, pptxRules));
+      const rankB = order.indexOf(getMissionGroupKey(b, pptxRules));
+      return (rankA === -1 ? 99 : rankA) - (rankB === -1 ? 99 : rankB);
+    });
+  }
+
+  missions = [fixedMission1, fixedMission2, ...orderedMissions];
 
   const desktopPath = 'C:\\Users\\ICTSFC1\\Desktop\\แอพภารกิจ ผสส\\temppt.pptx';
   const fallbackPath = path.join(__dirname, 'templates', 'temppt.pptx');
@@ -233,7 +269,7 @@ export async function generatePptxReport(missions = []) {
 
   for (let s = 1; s <= numSlides; s++) {
     const slideMissions = missions.slice((s - 1) * SLOTS_PER_SLIDE, s * SLOTS_PER_SLIDE);
-    const populatedXml = populateSlideXml(slideXmlTemplate, slideMissions, currentOrder, s === 1);
+    const populatedXml = populateSlideXml(slideXmlTemplate, slideMissions, currentOrder, s === 1, pptxRules);
     currentOrder += slideMissions.length;
 
     const slideFileName = `slide${s}.xml`;

@@ -18,7 +18,11 @@ import {
   ChevronDown,
   ChevronUp,
   Database,
-  HardDrive
+  HardDrive,
+  FileSpreadsheet,
+  Plus,
+  X,
+  RotateCcw
 } from 'lucide-react';
 
 
@@ -56,6 +60,28 @@ interface SupabaseUsage {
   };
 }
 
+interface PptxRules {
+  group1Prefix: string;
+  group1Locations: string[];
+  group2Prefix: string;
+  group2Locations: string[];
+  defaultPrefix: string;
+}
+
+const DEFAULT_PPTX_RULES: PptxRules = {
+  group1Prefix: 'สนับสนุน จนท.ควบคุมห้องประชุม',
+  group1Locations: ['ห้องประชุม อย.1', 'ห้องประชุม อย.3', 'ห้องประชุม ศยพ.ศปก.ทอ.'],
+  group2Prefix: 'สนับสนุน จนท.และจัดเครื่องขยายเสียง',
+  group2Locations: [
+    'ห้องประชุม อย.2',
+    'โรงเลี้ยง พัน.2 กรม ปพ.อย.',
+    'ลานอเนกประสงค์ อาคารรณนภากาศ',
+    'ห้องโถง บก.อย.',
+    'หอพระไพรีพินาศ'
+  ],
+  defaultPrefix: 'สนับสนุน จนท.'
+};
+
 interface LineSettingsViewProps {
   onToast?: (text: string, type?: 'success' | 'error') => void;
   onBack?: () => void;
@@ -83,6 +109,13 @@ export const LineSettingsView: React.FC<LineSettingsViewProps> = ({ onToast, onB
   const [visitCount, setVisitCount] = useState<number | null>(null);
   const [supabaseUsage, setSupabaseUsage] = useState<SupabaseUsage | null>(null);
   const [isLoadingUsage, setIsLoadingUsage] = useState<boolean>(false);
+
+  // PowerPoint Prefix Rules state
+  const [pptxRules, setPptxRules] = useState<PptxRules>(DEFAULT_PPTX_RULES);
+  const [presetLocations, setPresetLocations] = useState<string[]>([]);
+  const [newGroup1Loc, setNewGroup1Loc] = useState<string>('');
+  const [newGroup2Loc, setNewGroup2Loc] = useState<string>('');
+  const [isSavingPptx, setIsSavingPptx] = useState<boolean>(false);
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -112,6 +145,7 @@ export const LineSettingsView: React.FC<LineSettingsViewProps> = ({ onToast, onB
       }
 
       fetchSupabaseUsage();
+      fetchPptxRules();
     } catch (err) {
       console.error('Error fetching status:', err);
     } finally {
@@ -133,6 +167,97 @@ export const LineSettingsView: React.FC<LineSettingsViewProps> = ({ onToast, onB
       console.error('Error fetching Supabase usage:', err);
     } finally {
       setIsLoadingUsage(false);
+    }
+  };
+
+  const fetchPptxRules = async () => {
+    try {
+      const [rulesRes, presetsRes] = await Promise.all([
+        fetch(`${API_BASE}/pptx/rules`),
+        fetch(`${API_BASE}/presets`)
+      ]);
+      if (rulesRes.ok) {
+        const data = await rulesRes.json();
+        if (data.success && data.data) {
+          setPptxRules(data.data);
+        }
+      }
+      if (presetsRes.ok) {
+        const pData = await presetsRes.json();
+        if (pData.success && Array.isArray(pData.data?.locations)) {
+          setPresetLocations(pData.data.locations.map((l: any) => l.name).filter(Boolean));
+        }
+      }
+    } catch (err) {
+      console.error('Error fetching PPTX rules:', err);
+    }
+  };
+
+  const handleAddPptxLocation = (group: 1 | 2, locName?: string) => {
+    const raw = (locName !== undefined ? locName : group === 1 ? newGroup1Loc : newGroup2Loc).trim();
+    if (!raw) return;
+
+    setPptxRules((prev) => {
+      if (group === 1) {
+        if (prev.group1Locations.includes(raw)) return prev;
+        return {
+          ...prev,
+          group1Locations: [...prev.group1Locations, raw],
+          group2Locations: prev.group2Locations.filter((l) => l !== raw)
+        };
+      } else {
+        if (prev.group2Locations.includes(raw)) return prev;
+        return {
+          ...prev,
+          group2Locations: [...prev.group2Locations, raw],
+          group1Locations: prev.group1Locations.filter((l) => l !== raw)
+        };
+      }
+    });
+
+    if (locName === undefined) {
+      if (group === 1) setNewGroup1Loc('');
+      else setNewGroup2Loc('');
+    }
+  };
+
+  const handleRemovePptxLocation = (group: 1 | 2, loc: string) => {
+    setPptxRules((prev) => ({
+      ...prev,
+      group1Locations: group === 1 ? prev.group1Locations.filter((l) => l !== loc) : prev.group1Locations,
+      group2Locations: group === 2 ? prev.group2Locations.filter((l) => l !== loc) : prev.group2Locations
+    }));
+  };
+
+  const handleSavePptxRules = async () => {
+    try {
+      setIsSavingPptx(true);
+      const res = await fetch(`${API_BASE}/pptx/rules`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(pptxRules)
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        if (data.data) setPptxRules(data.data);
+        onToast?.('บันทึกหลักเกณฑ์คำนำหน้า PowerPoint เรียบร้อยแล้ว', 'success');
+      } else {
+        throw new Error(data.error || 'ไม่สามารถบันทึกหลักเกณฑ์ได้');
+      }
+    } catch (err: any) {
+      onToast?.(err.message || 'เกิดข้อผิดพลาดในการบันทึก', 'error');
+    } finally {
+      setIsSavingPptx(false);
+    }
+  };
+
+  const handleResetPptxRules = () => {
+    if (confirm('ต้องการคืนค่าหลักเกณฑ์คำนำหน้า PowerPoint เป็นค่าเริ่มต้นหรือไม่?')) {
+      setPptxRules({
+        ...DEFAULT_PPTX_RULES,
+        group1Locations: [...DEFAULT_PPTX_RULES.group1Locations],
+        group2Locations: [...DEFAULT_PPTX_RULES.group2Locations]
+      });
     }
   };
 
@@ -703,6 +828,234 @@ export const LineSettingsView: React.FC<LineSettingsViewProps> = ({ onToast, onB
             {isLoadingUsage ? 'กำลังตรวจสอบพื้นที่ใน Supabase...' : 'ไม่สามารถโหลดข้อมูลพื้นที่ได้ กดปุ่ม "ตรวจสอบล่าสุด" เพื่อลองใหม่'}
           </div>
         )}
+      </div>
+
+      {/* PowerPoint Prefix Rules Management Card */}
+      <div className="bg-white rounded-xl border border-slate-300 shadow-xs p-5 space-y-5">
+        <div className="flex items-center justify-between pb-2 border-b border-slate-200 gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+              <FileSpreadsheet className="w-4 h-4 text-orange-600 shrink-0" />
+              <span>จัดการหลักเกณฑ์คำนำหน้ารายงาน PowerPoint (.pptx)</span>
+            </h2>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              กำหนดกลุ่มสถานที่เพื่อให้ระบบเติมคำนำหน้าภารกิจอัตโนมัติเวลาส่งออกไฟล์ PowerPoint
+            </p>
+          </div>
+        </div>
+
+        {/* Group 1: ห้องประชุม */}
+        <div className="p-4 rounded-xl bg-blue-50/50 border border-blue-200 space-y-3">
+          <div>
+            <label className="block text-xs font-bold text-blue-950 mb-1">
+              กลุ่มที่ 1 — คำนำหน้า (ควบคุมห้องประชุม):
+            </label>
+            <input
+              type="text"
+              value={pptxRules.group1Prefix}
+              onChange={(e) => setPptxRules((prev) => ({ ...prev, group1Prefix: e.target.value }))}
+              className="w-full px-3 py-1.5 text-xs sm:text-sm font-semibold text-slate-900 bg-white border border-blue-300 rounded-lg focus:outline-none focus:border-blue-700"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="text-[11px] font-semibold text-slate-600 block">
+              สถานที่ในกลุ่มที่ 1 ({pptxRules.group1Locations.length} แห่ง):
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {pptxRules.group1Locations.map((loc) => (
+                <span
+                  key={loc}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-blue-300 text-blue-900 rounded-full text-xs font-medium shadow-2xs"
+                >
+                  <span>{loc}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemovePptxLocation(1, loc)}
+                    className="text-slate-400 hover:text-red-600 transition-colors cursor-pointer"
+                    title="ลบสถานที่นี้"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </span>
+              ))}
+              {pptxRules.group1Locations.length === 0 && (
+                <span className="text-xs text-slate-400 italic">ยังไม่มีสถานที่ในกลุ่มนี้</span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={newGroup1Loc}
+              onChange={(e) => setNewGroup1Loc(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddPptxLocation(1);
+                }
+              }}
+              placeholder="พิมพ์ชื่อสถานที่เพิ่มในกลุ่มที่ 1..."
+              className="flex-1 px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700"
+            />
+            <button
+              type="button"
+              onClick={() => handleAddPptxLocation(1)}
+              className="px-3 py-1.5 bg-blue-800 hover:bg-blue-900 text-white text-xs font-bold rounded-lg inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>เพิ่มสถานที่</span>
+            </button>
+          </div>
+
+          {presetLocations.filter((l) => !pptxRules.group1Locations.includes(l)).length > 0 && (
+            <div className="flex items-center gap-2">
+              <select
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) handleAddPptxLocation(1, e.target.value);
+                }}
+                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-700"
+              >
+                <option value="">+ เลือกเพิ่มจากรายการสถานที่ในระบบ...</option>
+                {presetLocations
+                  .filter((l) => !pptxRules.group1Locations.includes(l))
+                  .map((l) => (
+                    <option key={l} value={l}>
+                      {l}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        {/* Group 2: เครื่องขยายเสียง */}
+        <div className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-200 space-y-3">
+          <div>
+            <label className="block text-xs font-bold text-emerald-950 mb-1">
+              กลุ่มที่ 2 — คำนำหน้า (จัดเครื่องขยายเสียง):
+            </label>
+            <input
+              type="text"
+              value={pptxRules.group2Prefix}
+              onChange={(e) => setPptxRules((prev) => ({ ...prev, group2Prefix: e.target.value }))}
+              className="w-full px-3 py-1.5 text-xs sm:text-sm font-semibold text-slate-900 bg-white border border-emerald-300 rounded-lg focus:outline-none focus:border-emerald-700"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="text-[11px] font-semibold text-slate-600 block">
+              สถานที่ในกลุ่มที่ 2 ({pptxRules.group2Locations.length} แห่ง):
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {pptxRules.group2Locations.map((loc) => (
+                <span
+                  key={loc}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-emerald-300 text-emerald-900 rounded-full text-xs font-medium shadow-2xs"
+                >
+                  <span>{loc}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemovePptxLocation(2, loc)}
+                    className="text-slate-400 hover:text-red-600 transition-colors cursor-pointer"
+                    title="ลบสถานที่นี้"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </span>
+              ))}
+              {pptxRules.group2Locations.length === 0 && (
+                <span className="text-xs text-slate-400 italic">ยังไม่มีสถานที่ในกลุ่มนี้</span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={newGroup2Loc}
+              onChange={(e) => setNewGroup2Loc(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddPptxLocation(2);
+                }
+              }}
+              placeholder="พิมพ์ชื่อสถานที่เพิ่มในกลุ่มที่ 2..."
+              className="flex-1 px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-700"
+            />
+            <button
+              type="button"
+              onClick={() => handleAddPptxLocation(2)}
+              className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-lg inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>เพิ่มสถานที่</span>
+            </button>
+          </div>
+
+          {presetLocations.filter((l) => !pptxRules.group2Locations.includes(l)).length > 0 && (
+            <div className="flex items-center gap-2">
+              <select
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) handleAddPptxLocation(2, e.target.value);
+                }}
+                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-700"
+              >
+                <option value="">+ เลือกเพิ่มจากรายการสถานที่ในระบบ...</option>
+                {presetLocations
+                  .filter((l) => !pptxRules.group2Locations.includes(l))
+                  .map((l) => (
+                    <option key={l} value={l}>
+                      {l}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        {/* Default Prefix for other locations */}
+        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+          <label className="block text-xs font-bold text-slate-700">
+            สถานที่อื่นๆ นอกเหนือจาก 2 กลุ่มข้างต้น — คำนำหน้าเริ่มต้น:
+          </label>
+          <input
+            type="text"
+            value={pptxRules.defaultPrefix}
+            onChange={(e) => setPptxRules((prev) => ({ ...prev, defaultPrefix: e.target.value }))}
+            className="w-full sm:w-80 px-3 py-1.5 text-xs sm:text-sm font-semibold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-700"
+          />
+        </div>
+
+        {/* Actions */}
+        <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={handleResetPptxRules}
+            className="px-3 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>คืนค่าเริ่มต้น</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSavePptxRules}
+            disabled={isSavingPptx}
+            className="px-5 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 active:bg-orange-800 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 shadow-sm transition-all disabled:opacity-50 cursor-pointer"
+          >
+            {isSavingPptx ? (
+              <RefreshCw className="w-4 h-4 animate-spin" />
+            ) : (
+              <Check className="w-4 h-4" />
+            )}
+            <span>บันทึกหลักเกณฑ์ PowerPoint</span>
+          </button>
+        </div>
       </div>
 
       {/* Guide Card */}
