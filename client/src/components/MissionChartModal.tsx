@@ -62,7 +62,7 @@ function isThaiGovernmentWorkingDay(dateObj: Date): boolean {
   return true;
 }
 
-function calculateRangeStats(startDate?: string, endDate?: string, missions: Mission[] = []) {
+export function calculateRangeStats(startDate?: string, endDate?: string, missions: Mission[] = []) {
   let sStr = (startDate || '').trim();
   let eStr = (endDate || '').trim();
 

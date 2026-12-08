@@ -28,7 +28,7 @@ import {
   Presentation,
   PieChart
 } from 'lucide-react';
-import { MissionChartModal } from './MissionChartModal';
+import { MissionChartModal, calculateRangeStats } from './MissionChartModal';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -195,6 +195,9 @@ export const DesktopTableView: React.FC<DesktopTableViewProps> = ({
       setIsExportingPPT(false);
     }
   };
+
+  // Count total days & Thai working days for fixed daily rows based on current filter
+  const fixedRangeStats = calculateRangeStats(startDate, endDate, filtered);
 
   // Count missions in selected month
   const missionsInSelectedMonth = missions.filter((m) => m.start_date.startsWith(selectedMonth));
@@ -399,7 +402,11 @@ export const DesktopTableView: React.FC<DesktopTableViewProps> = ({
                   <div className="text-xs text-red-600">07:00 น.</div>
                 </td>
                 <td className="px-4 py-3 text-red-700 font-medium">ศปก.อย.เขตพระราชฐาน ๙๐๔</td>
-                <td className="px-4 py-3 text-red-600 font-bold">ทำทุกวัน</td>
+                <td className="px-4 py-3 text-red-600 font-bold">
+                  {fixedRangeStats.totalDays > 0
+                    ? `ทำทุกวัน (${fixedRangeStats.totalDays} วัน)`
+                    : 'ทำทุกวัน'}
+                </td>
                 <td className="px-3 py-3 text-red-700">จนท.สื่อสาร</td>
                 <td className="px-3 py-3 text-center">
                   <span className="text-red-400 text-xs">-</span>
@@ -431,7 +438,11 @@ export const DesktopTableView: React.FC<DesktopTableViewProps> = ({
                   <div className="text-xs text-red-600">07:30 น.</div>
                 </td>
                 <td className="px-4 py-3 text-red-700 font-medium">บก.อย.</td>
-                <td className="px-4 py-3 text-red-600 font-bold">เฉพาะวันปฏิบัติราชการ</td>
+                <td className="px-4 py-3 text-red-600 font-bold">
+                  {fixedRangeStats.totalDays > 0
+                    ? `เฉพาะวันปฏิบัติราชการ (${fixedRangeStats.workingDays} วัน)`
+                    : 'เฉพาะวันปฏิบัติราชการ'}
+                </td>
                 <td className="px-3 py-3 text-red-700">จนท.สื่อสาร</td>
                 <td className="px-3 py-3 text-center">
                   <span className="text-red-400 text-xs">-</span>
