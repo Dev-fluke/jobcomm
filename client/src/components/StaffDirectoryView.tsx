@@ -1103,7 +1103,7 @@ export const StaffDirectoryView: React.FC<StaffDirectoryViewProps> = ({ onToast 
                                   {toThaiDigits(member.position === '-' ? '' : member.position || '')}
                                 </td>
                                 <td className="py-1.5 px-2.5 text-slate-600">
-                                  {toThaiDigits(member.note || '')}
+                                  {toThaiDigits((member.note || '').replace(/[()]/g, '').trim())}
                                 </td>
                               </tr>
                             );

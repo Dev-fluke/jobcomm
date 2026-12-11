@@ -77,7 +77,7 @@ export async function generateStaffExcel(staffList = [], options = {}) {
     const fullNameText = toThaiDigits((member.full_name || '').trim());
     const rawPos = (member.position || '').trim();
     const positionText = toThaiDigits(rawPos === '-' ? '' : rawPos);
-    const noteText = toThaiDigits((member.note || '').trim());
+    const noteText = toThaiDigits((member.note || '').replace(/[()]/g, '').trim());
 
     const row = sheet.addRow([orderText, fullNameText, positionText, noteText]);
 
