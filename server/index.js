@@ -32,6 +32,7 @@ import {
   DEFAULT_PPTX_RULES
 } from './db.js';
 import { generatePptxReport } from './pptExporter.js';
+import { generateStaffExcel } from './staffExcelExporter.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -258,6 +259,27 @@ app.delete('/api/staff/:id', async (req, res) => {
     res.json({ success: true, data: item });
   } catch (error) {
     res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+app.post('/api/staff/export-excel', async (req, res) => {
+  try {
+    const { staff, title } = req.body || {};
+    const staffList = Array.isArray(staff) ? staff : await getStaffMembers();
+    const buffer = await generateStaffExcel(staffList, {
+      title: title || 'รายชื่อข้าราชการแผนกสื่อสาร อย.'
+    });
+
+    const filename = `Staff_Directory_${Date.now()}.xlsx`;
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
+  } catch (error) {
+    console.error('Export Staff Excel error:', error);
+    res.status(500).json({ success: false, error: error.message });
   }
 });
 

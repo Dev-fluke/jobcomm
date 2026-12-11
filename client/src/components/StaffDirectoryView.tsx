@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import type { StaffMember } from '../types';
 import { copyTextToClipboard } from '../utils/thaiDate';
 import {
@@ -16,10 +16,55 @@ import {
   User,
   Upload,
   RefreshCw,
-  Shield
+  Shield,
+  FileSpreadsheet,
+  Download
 } from 'lucide-react';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
+
+const THAI_DIGITS = ['๐', '๑', '๒', '๓', '๔', '๕', '๖', '๗', '๘', '๙'];
+function toThaiDigits(val: string | number): string {
+  return String(val).replace(/[0-9]/g, (d) => THAI_DIGITS[Number(d)] || d);
+}
+
+type StaffStatusCategory = 'regular' | 'incoming' | 'outgoing';
+type StaffRankGroup = 'officer' | 'nco' | 'other';
+
+const NCO_PREFIXES = [
+  'พ.อ.อ.', 'พ.อ.ท.', 'พ.อ.ต.',
+  'จ.อ.', 'จ.ท.', 'จ.ต.',
+  'จ.ส.อ.', 'จ.ส.ท.', 'จ.ส.ต.',
+  'พ.จ.อ.', 'พ.จ.ท.', 'พ.จ.ต.',
+  'ส.อ.', 'ส.ท.', 'ส.ต.',
+  'พลฯ', 'พลทหาร'
+];
+
+const OFFICER_PREFIXES = [
+  'พล.อ.อ.', 'พล.อ.ท.', 'พล.อ.ต.',
+  'น.อ.', 'น.ท.', 'น.ต.',
+  'ร.อ.', 'ร.ท.', 'ร.ต.',
+  'พล.อ.', 'พล.ท.', 'พล.ต.',
+  'พ.อ.', 'พ.ท.', 'พ.ต.'
+];
+
+function getStaffStatusCategory(member: StaffMember): StaffStatusCategory {
+  const note = (member.note || '').trim();
+  if (note.includes('ไปช่วยราชการ')) return 'outgoing';
+  if (note.includes('มาช่วยราชการ')) return 'incoming';
+  return 'regular';
+}
+
+function getStaffRankGroup(member: StaffMember): StaffRankGroup {
+  const normalized = (member.full_name || '').trim().replace(/^ว่าที่\s*/, '');
+  if (NCO_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
+    return 'nco';
+  }
+  if (OFFICER_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
+    return 'officer';
+  }
+  return 'other';
+}
 
 interface StaffDirectoryViewProps {
   onToast?: (text: string, type?: 'success' | 'error') => void;
@@ -45,6 +90,17 @@ export const StaffDirectoryView: React.FC<StaffDirectoryViewProps> = ({ onToast 
   const [formImageUrl, setFormImageUrl] = useState('');
   const [isModalUploading, setIsModalUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Export Excel Modal State
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const [exportIncludeRegular, setExportIncludeRegular] = useState(true);
+  const [exportIncludeIncoming, setExportIncludeIncoming] = useState(true);
+  const [exportIncludeOutgoing, setExportIncludeOutgoing] = useState(true);
+  const [exportIncludeOfficer, setExportIncludeOfficer] = useState(true);
+  const [exportIncludeNco, setExportIncludeNco] = useState(true);
+  const [exportIncludeOtherRank, setExportIncludeOtherRank] = useState(true);
+  const [excludedExportIds, setExcludedExportIds] = useState<Set<number>>(new Set());
 
   const modalFileInputRef = useRef<HTMLInputElement>(null);
   const cardFileInputRefs = useRef<Record<number, HTMLInputElement | null>>({});
@@ -248,6 +304,166 @@ export const StaffDirectoryView: React.FC<StaffDirectoryViewProps> = ({ onToast 
     }
   };
 
+  // Export Excel counts & filtered list
+  const staffCategoryCounts = useMemo(() => {
+    let regular = 0;
+    let incoming = 0;
+    let outgoing = 0;
+    let officer = 0;
+    let nco = 0;
+    let otherRank = 0;
+    for (const m of staffList) {
+      const st = getStaffStatusCategory(m);
+      if (st === 'regular') regular++;
+      else if (st === 'incoming') incoming++;
+      else outgoing++;
+
+      const rk = getStaffRankGroup(m);
+      if (rk === 'officer') officer++;
+      else if (rk === 'nco') nco++;
+      else otherRank++;
+    }
+    return { regular, incoming, outgoing, officer, nco, otherRank };
+  }, [staffList]);
+
+  const exportMatchedStaff = useMemo(() => {
+    return staffList.filter((m) => {
+      const st = getStaffStatusCategory(m);
+      const statusOk =
+        (st === 'regular' && exportIncludeRegular) ||
+        (st === 'incoming' && exportIncludeIncoming) ||
+        (st === 'outgoing' && exportIncludeOutgoing);
+      if (!statusOk) return false;
+
+      const rk = getStaffRankGroup(m);
+      const rankOk =
+        (rk === 'officer' && exportIncludeOfficer) ||
+        (rk === 'nco' && exportIncludeNco) ||
+        (rk === 'other' && exportIncludeOtherRank);
+      return rankOk;
+    });
+  }, [
+    staffList,
+    exportIncludeRegular,
+    exportIncludeIncoming,
+    exportIncludeOutgoing,
+    exportIncludeOfficer,
+    exportIncludeNco,
+    exportIncludeOtherRank
+  ]);
+
+  const exportFinalStaff = useMemo(
+    () => exportMatchedStaff.filter((m) => !excludedExportIds.has(m.id)),
+    [exportMatchedStaff, excludedExportIds]
+  );
+
+  const openExportModal = () => {
+    setExportIncludeRegular(true);
+    setExportIncludeIncoming(true);
+    setExportIncludeOutgoing(true);
+    setExportIncludeOfficer(true);
+    setExportIncludeNco(true);
+    setExportIncludeOtherRank(true);
+    setExcludedExportIds(new Set());
+    setIsExportModalOpen(true);
+  };
+
+  const applyExportPreset = (preset: 'all' | 'working' | 'seconded' | 'officer' | 'nco') => {
+    setExcludedExportIds(new Set());
+    if (preset === 'all') {
+      setExportIncludeRegular(true);
+      setExportIncludeIncoming(true);
+      setExportIncludeOutgoing(true);
+      setExportIncludeOfficer(true);
+      setExportIncludeNco(true);
+      setExportIncludeOtherRank(true);
+    } else if (preset === 'working') {
+      setExportIncludeRegular(true);
+      setExportIncludeIncoming(true);
+      setExportIncludeOutgoing(false);
+      setExportIncludeOfficer(true);
+      setExportIncludeNco(true);
+      setExportIncludeOtherRank(true);
+    } else if (preset === 'seconded') {
+      setExportIncludeRegular(false);
+      setExportIncludeIncoming(true);
+      setExportIncludeOutgoing(true);
+      setExportIncludeOfficer(true);
+      setExportIncludeNco(true);
+      setExportIncludeOtherRank(true);
+    } else if (preset === 'officer') {
+      setExportIncludeOfficer(true);
+      setExportIncludeNco(false);
+      setExportIncludeOtherRank(false);
+    } else if (preset === 'nco') {
+      setExportIncludeOfficer(false);
+      setExportIncludeNco(true);
+      setExportIncludeOtherRank(false);
+    }
+  };
+
+  const toggleExportMember = (id: number) => {
+    setExcludedExportIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleToggleAllMatched = () => {
+    if (exportFinalStaff.length === exportMatchedStaff.length) {
+      setExcludedExportIds(new Set(exportMatchedStaff.map((m) => m.id)));
+    } else {
+      setExcludedExportIds(new Set());
+    }
+  };
+
+  const handleExportExcel = async () => {
+    if (exportFinalStaff.length === 0) {
+      onToast?.('กรุณาเลือกรายชื่อข้าราชการอย่างน้อย 1 นาย', 'error');
+      return;
+    }
+
+    try {
+      setIsExportingExcel(true);
+      const res = await fetch(`${API_BASE}/staff/export-excel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: 'รายชื่อข้าราชการแผนกสื่อสาร อย.',
+          staff: exportFinalStaff
+        })
+      });
+
+      if (!res.ok) {
+        let errMessage = 'ไม่สามารถสร้างไฟล์ Excel ได้';
+        try {
+          const errData = await res.json();
+          if (errData.error) errMessage = errData.error;
+        } catch {}
+        throw new Error(errMessage);
+      }
+
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `รายชื่อข้าราชการแผนกสื่อสาร_อย.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+
+      onToast?.(`ส่งออกไฟล์ Excel (${exportFinalStaff.length} นาย) เรียบร้อยแล้ว`, 'success');
+      setIsExportModalOpen(false);
+    } catch (err: any) {
+      onToast?.(err.message || 'เกิดข้อผิดพลาดในการส่งออก Excel', 'error');
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
+
   return (
     <div className="max-w-6xl mx-auto px-4 py-6 space-y-5">
       {/* Header Banner */}
@@ -271,14 +487,26 @@ export const StaffDirectoryView: React.FC<StaffDirectoryViewProps> = ({ onToast 
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={openAddModal}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-amber-400 hover:bg-amber-300 active:bg-amber-500 text-slate-950 font-bold text-xs sm:text-sm rounded-xl shadow-sm transition-all shrink-0 cursor-pointer"
-        >
-          <Plus className="w-4 h-4 stroke-[2.5]" />
-          <span>เพิ่มข้าราชการ</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={openExportModal}
+            disabled={staffList.length === 0}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-slate-950 font-bold text-xs sm:text-sm rounded-xl shadow-sm transition-all disabled:opacity-50 cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4 stroke-[2.5]" />
+            <span>Export Excel</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-amber-400 hover:bg-amber-300 active:bg-amber-500 text-slate-950 font-bold text-xs sm:text-sm rounded-xl shadow-sm transition-all cursor-pointer"
+          >
+            <Plus className="w-4 h-4 stroke-[2.5]" />
+            <span>เพิ่มข้าราชการ</span>
+          </button>
+        </div>
       </div>
 
       {/* Search Bar */}
@@ -577,6 +805,349 @@ export const StaffDirectoryView: React.FC<StaffDirectoryViewProps> = ({ onToast 
                 alt={previewImage.name}
                 className="max-h-[70vh] w-auto rounded-lg object-contain shadow-md"
               />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Export Excel Modal */}
+      {isExportModalOpen && (
+        <div
+          onClick={() => !isExportingExcel && setIsExportModalOpen(false)}
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-in fade-in duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden my-6 flex flex-col max-h-[90vh]"
+          >
+            {/* Modal Header */}
+            <div className="bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 text-white px-5 py-4 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <FileSpreadsheet className="w-5 h-5 text-emerald-300" />
+                <div>
+                  <h2 className="font-bold text-base">ส่งออกรายชื่อข้าราชการเป็น Excel (.xlsx)</h2>
+                  <p className="text-[11px] text-emerald-200">
+                    หัวข้อ "รายชื่อข้าราชการแผนกสื่อสาร อย." • เลขไทย • Font TH SarabunPSK 16
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isExportingExcel && setIsExportModalOpen(false)}
+                className="text-emerald-200 hover:text-white p-1 rounded-lg hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 space-y-4 overflow-y-auto flex-1">
+              {/* Quick Presets */}
+              <div>
+                <span className="block text-xs font-bold text-slate-700 mb-2">
+                  เลือกด่วน (Quick Presets)
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => applyExportPreset('all')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                      exportIncludeRegular &&
+                      exportIncludeIncoming &&
+                      exportIncludeOutgoing &&
+                      exportIncludeOfficer &&
+                      exportIncludeNco
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    รวมรายชื่อทั้งหมด ({staffList.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyExportPreset('working')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                      exportIncludeRegular &&
+                      exportIncludeIncoming &&
+                      !exportIncludeOutgoing &&
+                      exportIncludeOfficer &&
+                      exportIncludeNco
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    เฉพาะคนที่ปฏิบัติงาน ({staffCategoryCounts.regular + staffCategoryCounts.incoming})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyExportPreset('seconded')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                      !exportIncludeRegular &&
+                      exportIncludeIncoming &&
+                      exportIncludeOutgoing
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    ไป/มาช่วยราชการ ({staffCategoryCounts.incoming + staffCategoryCounts.outgoing})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyExportPreset('officer')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                      exportIncludeOfficer && !exportIncludeNco
+                        ? 'bg-blue-800 text-white border-blue-800'
+                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    เฉพาะ น.สัญญาบัตร ({staffCategoryCounts.officer})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyExportPreset('nco')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                      !exportIncludeOfficer && exportIncludeNco
+                        ? 'bg-blue-800 text-white border-blue-800'
+                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    เฉพาะ น.ประทวน ({staffCategoryCounts.nco})
+                  </button>
+                </div>
+              </div>
+
+              {/* Filter Checkboxes Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* Status Filters */}
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <span className="block text-xs font-bold text-slate-800">
+                    สถานะการปฏิบัติงาน (ติ๊กเลือกได้)
+                  </span>
+                  <label className="flex items-center justify-between gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={exportIncludeRegular}
+                        onChange={(e) => {
+                          setExportIncludeRegular(e.target.checked);
+                          setExcludedExportIds(new Set());
+                        }}
+                        className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                      />
+                      <span>ปฏิบัติงานประจำแผนก</span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      {staffCategoryCounts.regular} นาย
+                    </span>
+                  </label>
+                  <label className="flex items-center justify-between gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={exportIncludeIncoming}
+                        onChange={(e) => {
+                          setExportIncludeIncoming(e.target.checked);
+                          setExcludedExportIds(new Set());
+                        }}
+                        className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                      />
+                      <span>มาช่วยราชการ</span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-emerald-700">
+                      {staffCategoryCounts.incoming} นาย
+                    </span>
+                  </label>
+                  <label className="flex items-center justify-between gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={exportIncludeOutgoing}
+                        onChange={(e) => {
+                          setExportIncludeOutgoing(e.target.checked);
+                          setExcludedExportIds(new Set());
+                        }}
+                        className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                      />
+                      <span>ไปช่วยราชการ</span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-amber-700">
+                      {staffCategoryCounts.outgoing} นาย
+                    </span>
+                  </label>
+                </div>
+
+                {/* Rank Group Filters */}
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <span className="block text-xs font-bold text-slate-800">
+                    ชั้นยศ (ติ๊กเลือกได้)
+                  </span>
+                  <label className="flex items-center justify-between gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={exportIncludeOfficer}
+                        onChange={(e) => {
+                          setExportIncludeOfficer(e.target.checked);
+                          setExcludedExportIds(new Set());
+                        }}
+                        className="w-4 h-4 rounded accent-blue-700 cursor-pointer"
+                      />
+                      <span>น.สัญญาบัตร</span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-blue-800">
+                      {staffCategoryCounts.officer} นาย
+                    </span>
+                  </label>
+                  <label className="flex items-center justify-between gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={exportIncludeNco}
+                        onChange={(e) => {
+                          setExportIncludeNco(e.target.checked);
+                          setExcludedExportIds(new Set());
+                        }}
+                        className="w-4 h-4 rounded accent-blue-700 cursor-pointer"
+                      />
+                      <span>น.ประทวน</span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      {staffCategoryCounts.nco} นาย
+                    </span>
+                  </label>
+                  {staffCategoryCounts.otherRank > 0 && (
+                    <label className="flex items-center justify-between gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                      <span className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={exportIncludeOtherRank}
+                          onChange={(e) => {
+                            setExportIncludeOtherRank(e.target.checked);
+                            setExcludedExportIds(new Set());
+                          }}
+                          className="w-4 h-4 rounded accent-blue-700 cursor-pointer"
+                        />
+                        <span>อื่นๆ</span>
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        {staffCategoryCounts.otherRank} นาย
+                      </span>
+                    </label>
+                  )}
+                </div>
+              </div>
+
+              {/* Preview Table */}
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-3.5 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-700">
+                    ตัวอย่างรายชื่อที่จะส่งออก ({exportFinalStaff.length} / {exportMatchedStaff.length} นาย)
+                  </span>
+                  {exportMatchedStaff.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleToggleAllMatched}
+                      className="text-blue-700 hover:text-blue-900 font-semibold cursor-pointer"
+                    >
+                      {exportFinalStaff.length === exportMatchedStaff.length
+                        ? 'ยกเลิกเลือกทั้งหมด'
+                        : 'เลือกทั้งหมด'}
+                    </button>
+                  )}
+                </div>
+
+                {exportMatchedStaff.length > 0 ? (
+                  <div className="max-h-60 overflow-y-auto">
+                    <table className="w-full text-xs border-collapse">
+                      <thead className="bg-slate-50 sticky top-0 z-10 border-b border-slate-200">
+                        <tr>
+                          <th className="py-2 px-2.5 w-9 text-center"></th>
+                          <th className="py-2 px-2 w-14 text-center font-bold text-slate-700">ลำดับที่</th>
+                          <th className="py-2 px-2.5 text-left font-bold text-slate-700">ยศ-ชื่อ-สกุล</th>
+                          <th className="py-2 px-2.5 text-left font-bold text-slate-700">ตำแหน่ง</th>
+                          <th className="py-2 px-2.5 text-left font-bold text-slate-700">หมายเหตุ</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(() => {
+                          let runningIndex = 0;
+                          return exportMatchedStaff.map((member) => {
+                            const isChecked = !excludedExportIds.has(member.id);
+                            const displayOrder = isChecked ? toThaiDigits(++runningIndex) : '-';
+                            return (
+                              <tr
+                                key={member.id}
+                                onClick={() => toggleExportMember(member.id)}
+                                className={`cursor-pointer transition-colors ${
+                                  isChecked
+                                    ? 'bg-white hover:bg-emerald-50/40'
+                                    : 'bg-slate-50/80 text-slate-400 line-through'
+                                }`}
+                              >
+                                <td className="py-1.5 px-2.5 text-center">
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={() => toggleExportMember(member.id)}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="w-3.5 h-3.5 rounded accent-emerald-600 cursor-pointer"
+                                  />
+                                </td>
+                                <td className="py-1.5 px-2 text-center font-semibold">
+                                  {displayOrder}
+                                </td>
+                                <td className="py-1.5 px-2.5 font-medium">
+                                  {toThaiDigits(member.full_name)}
+                                </td>
+                                <td className="py-1.5 px-2.5">
+                                  {toThaiDigits(member.position === '-' ? '' : member.position || '')}
+                                </td>
+                                <td className="py-1.5 px-2.5 text-slate-600">
+                                  {toThaiDigits(member.note || '')}
+                                </td>
+                              </tr>
+                            );
+                          });
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="py-8 text-center text-xs text-slate-400">
+                    ไม่มีรายชื่อข้าราชการที่ตรงกับเงื่อนไขที่เลือก
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
+              <span className="text-xs text-slate-600 font-semibold">
+                เลือกส่งออก <span className="text-emerald-700 font-bold">{exportFinalStaff.length}</span> นาย
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsExportModalOpen(false)}
+                  disabled={isExportingExcel}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportExcel}
+                  disabled={isExportingExcel || exportFinalStaff.length === 0}
+                  className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold flex items-center gap-2 shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  {isExportingExcel ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
+                  <span>{isExportingExcel ? 'กำลังสร้างไฟล์...' : 'ดาวน์โหลด Excel (.xlsx)'}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
